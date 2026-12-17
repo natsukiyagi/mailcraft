@@ -20,8 +20,6 @@ use mailcraft_i18n::{Arg, said};
 const CLIENT_LITERAL: &str = "[127.0.0.1]";
 /// Longest domain name given in EHLO (RFC 1035 §2.3.4).
 const MAX_CLIENT_NAME: usize = 253;
-/// Longest address sent in an envelope.
-const MAX_ADDRESS: usize = 254;
 
 /// Who a message goes from and to, as SMTP is told (not as the message's headers say).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,8 +85,8 @@ impl Envelope {
 
 /// `local@domain` in visible ASCII, safe to put on an SMTP command line.
 fn is_address(email: &str) -> bool {
-    let plain = email.len() <= MAX_ADDRESS && email.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b',' | b';' | b'"'));
-    plain && email.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'))
+    // The rule Send checks too, so that what it lets into the Outbox can go (#1686).
+    mailcraft_model::is_envelope_address(email)
 }
 
 /// An address for an error message: short, and without control characters.

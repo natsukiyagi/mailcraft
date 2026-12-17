@@ -2081,9 +2081,12 @@ fn build_as(s: &Session, c: &Compose, strict: bool, message_id: Option<&str>) ->
     // Mail written in a shared mailbox is from its address, kept in its Drafts and sent through
     // it (#70): never from its owner's own account instead.
     let account = s.mailbox.account(c.account).or(s.mailbox.default_account()).ok_or_else(|| fail("add an account first (File › Add Account)"))?;
+    // Sent over SMTP or through Microsoft Graph, a message goes only to addresses they can be
+    // handed: one that can't is said here, at Send, and never left waiting in the Outbox (#1686).
+    let by_envelope = matches!(account.kind, AccountKind::Imap | AccountKind::Microsoft);
     let parse = |line: &str, what: &'static str| -> Result<Vec<Address>, CmdError> {
         let list = Address::parse_list(line);
-        if strict && let Some(bad_one) = list.iter().find(|a| !a.is_valid()) {
+        if strict && let Some(bad_one) = list.iter().find(|a| !a.is_valid() || (by_envelope && !mailcraft_model::is_envelope_address(&a.email))) {
             return Err(failed!(
                 "\"{address}\" on the {what} line isn't an e-mail address",
                 address = bad_one.email,

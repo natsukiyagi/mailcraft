@@ -28,7 +28,15 @@ impl Address {
     }
 
     /// From `Name <a@b>`, `"Last, First" <a@b>`, `<a@b>` or `a@b`. `None` for an empty string.
+    /// The address is kept without what shows nothing ([`typed_email`]): a mark or a zero-width
+    /// character pasted along with it is no part of it (#1686).
     pub fn parse(s: &str) -> Option<Address> {
+        let mut address = Address::parse_as_written(s)?;
+        address.email = typed_email(&address.email);
+        Some(address)
+    }
+
+    fn parse_as_written(s: &str) -> Option<Address> {
         let s = s.trim();
         if s.is_empty() {
             return None;
@@ -145,6 +153,29 @@ pub fn mailbox_address(text: &str) -> Option<String> {
         && domain.contains('.')
         && domain.split('.').all(|piece| piece.len() <= 63);
     fits.then(|| address.to_string())
+}
+
+/// An address as the owner typed or pasted it, without the characters that show nothing:
+/// control characters, Unicode's format characters (bidirectional marks and isolates, zero-width
+/// spaces and joiners, the byte-order mark) and its other default-ignorable code points. None of
+/// them is ever part of an address, and one copied along with an address from a page or another
+/// program would otherwise keep the message from going (#1686). Trimmed.
+pub fn typed_email(email: &str) -> String {
+    let unseen = |c: char| c.is_control() || mailcraft_names::is_format(c) || mailcraft_names::is_ignorable(c);
+    if !email.contains(unseen) {
+        return email.trim().to_string();
+    }
+    email.chars().filter(|&c| !unseen(c)).collect::<String>().trim().to_string()
+}
+
+/// Whether `email` can be handed to an outgoing (SMTP) server or Microsoft Graph as it is: one
+/// `local@domain` in visible ASCII, at most [`MAX_ADDRESS`] long, with nothing that ends an
+/// address or begins another (`<`, `>`, `,`, `;`, `"`). The one rule that sending keeps to, and
+/// that Send checks before a message is put in the Outbox, so that a message the outgoing
+/// server can't be given never waits there (#1686).
+pub fn is_envelope_address(email: &str) -> bool {
+    let plain = email.len() <= MAX_ADDRESS && email.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b',' | b';' | b'"'));
+    plain && email.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'))
 }
 
 /// A recipient line: `Ada <ada@example.org>; bob@example.org`.

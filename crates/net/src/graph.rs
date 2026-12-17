@@ -189,10 +189,10 @@ const MAX_PEOPLE: usize = 500;
 const MAX_ENTRIES: usize = 50;
 /// The largest message that is sent (as it goes over the wire, before base64).
 const MAX_MESSAGE: usize = 150 * 1024 * 1024;
-/// Longest token sent, longest date read, longest address sent to, longest refusal code shown.
+/// Longest token sent, longest date read, longest refusal code shown (the longest address sent
+/// to is `mailcraft_model::MAX_ADDRESS`).
 const MAX_TOKEN: usize = 16 * 1024;
 const MAX_DATE: usize = 40;
-const MAX_ADDRESS: usize = 254;
 const MAX_CODE: usize = 64;
 /// The longest run of characters a refusal code may have in common with what was sent.
 const MAX_ECHO: usize = 8;
@@ -888,8 +888,8 @@ fn refusal(doing: Doing, reply: &Reply, sent: &[&str], now: Timestamp) -> NetErr
 
 /// `local@domain` in visible ASCII: an address Graph can be handed in a header field.
 fn is_address(email: &str) -> bool {
-    let plain = email.len() <= MAX_ADDRESS && email.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b',' | b';' | b'"'));
-    plain && email.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'))
+    // The rule Send checks too, so that what it lets into the Outbox can go (#1686).
+    mailcraft_model::is_envelope_address(email)
 }
 
 /// [`send`] through Graph at `base`.
