@@ -247,6 +247,8 @@ pub mod send_later;
 pub mod send_receive;
 pub mod senders;
 #[cfg(test)]
+mod senders_reply_tests;
+#[cfg(test)]
 mod senders_tests;
 pub mod shared;
 pub mod signature;
