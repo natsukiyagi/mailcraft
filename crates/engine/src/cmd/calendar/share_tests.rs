@@ -266,3 +266,67 @@ fn an_agent_may_open_these_beside_the_owners_message() {
     assert_eq!(classify(&s, "calendar.contactAttendees", &json!({"id": planning})), Access::Safe);
     assert_eq!(classify(&s, "insert.calendar", &json!({})), Access::Safe, "the post-run check keeps the owner's message theirs");
 }
+
+/// A join link longer than a name on screen, on one line (#2843).
+fn long_link() -> String {
+    format!("https://meet.example.org/j/{}?pwd={}", "1234567890".repeat(12), "abcdefghij".repeat(10))
+}
+
+#[test]
+fn a_long_line_of_notes_and_a_long_place_go_into_the_message_whole() {
+    let link = long_link();
+    assert!(link.chars().count() > 250);
+    let place = format!("{link}#room");
+    let mut s = session();
+    add(
+        &mut s,
+        Event {
+            title: "Call with the studio".into(),
+            location: place.clone(),
+            description: format!("Join:\n{link}\n\n   two  spaces   kept\nend\u{202e}txet\u{200b}"),
+            start: at(21, 9),
+            end: at(21, 10),
+            ..Default::default()
+        },
+    );
+    run(&mut s, "calendar.email", json!({"from": "2026-10-21", "to": "2026-10-21", "detail": "full"}));
+    let text = body(&s);
+    assert!(text.contains(&format!("        {link}\n")), "the link whole, on its own line: {text}");
+    assert!(text.contains(&format!("({place})")), "the place whole: {text}");
+    assert!(!text.contains('…'), "{text}");
+    assert!(text.contains("           two  spaces   kept\n"), "a line as it was written: {text}");
+    // What could hide text or turn it around goes.
+    assert!(text.contains("        endtxet\n") && !text.contains('\u{202e}') && !text.contains('\u{200b}'), "{text}");
+    let c = s.compose.as_ref().unwrap();
+    let ics = c.attachments.iter().find(|a| a.name == "calendar.ics").unwrap();
+    let ics = String::from_utf8(ics.data.to_vec()).unwrap();
+    // Folded at 75 octets, as iCalendar lines are; whole once unfolded.
+    let unfolded = ics.replace("\r\n ", "");
+    assert!(unfolded.contains(&link) && !unfolded.contains('…'), "{unfolded}");
+
+    // Insert › Calendar builds the same text.
+    run(&mut s, "mail.new", json!({}));
+    run(&mut s, "insert.calendar", json!({"from": "2026-10-21", "to": "2026-10-21", "detail": "full"}));
+    let text = body(&s);
+    assert!(text.contains(&link) && text.contains(&place) && !text.contains('…'), "{text}");
+}
+
+#[test]
+fn outgoing_lines_are_whole_and_bounded() {
+    use crate::cmd::body_lines;
+    let link = long_link();
+    assert_eq!(
+        body_lines(&format!("a\r\n{link}\rb\u{2028}c\u{85}d  \n"), 10_000),
+        vec!["a".to_string(), link.clone(), "b".into(), "c".into(), "d".into()]
+    );
+    // A line that doesn't fit is left out whole, never cut, and so is the rest.
+    assert_eq!(body_lines(&format!("first\n{link}\nlast"), 100), vec!["first".to_string()]);
+    assert!(body_lines(&link, 10).is_empty());
+    // A tab and a joiner inside a word stay; controls and other format characters go.
+    assert_eq!(body_lines("a\tb\u{0}c\u{200d}d\u{feff}\u{e0041}", 100), vec!["a\tbc\u{200d}d".to_string()]);
+    // Empty lines count too, so nothing is unbounded.
+    assert_eq!(body_lines(&"\n".repeat(1_000_000), 50).len(), 50);
+    let big = "x".repeat(3_000_000);
+    let lines = body_lines(&format!("{}\n{big}\n{}", "y".repeat(10), "z".repeat(10)), 8_000);
+    assert_eq!(lines, vec!["y".repeat(10)]);
+}

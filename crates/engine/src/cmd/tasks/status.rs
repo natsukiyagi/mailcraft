@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 use crate::cmd::fail;
 use crate::{CmdError, CmdResult, Session, p};
 
-/// Most lines of a task's notes a report carries.
-const MAX_NOTE_LINES: usize = 200;
+/// Most characters of a task's notes a report carries, in whole lines.
+const MAX_NOTES: usize = 100_000;
+/// Most characters of a task's title or of one of its categories in a report.
+const MAX_LINE: usize = 1_000;
 
 fn day_said(s: &Session, d: Date) -> String {
     let day = mailcraft_i18n::date::Day { year: d.year, month: d.month, day: d.day, weekday: d.weekday().index() };
@@ -38,7 +40,8 @@ fn status(s: &Session, t: &Task) -> String {
 /// The report's text: one line per thing known of the task, then its notes.
 pub fn text(s: &Session, t: &Task) -> String {
     let lang = s.interface_language;
-    let one = |text: &str| mailcraft_names::shown(text, 300);
+    // Text for the message, not the screen: one line, never cut with an ellipsis (#2843).
+    let one = |text: &str| mailcraft_names::incoming(text, MAX_LINE).unwrap_or_default();
     let mut out = String::new();
     out.push_str(&format!("{} {}\n", lang.t("Task:"), one(&t.title)));
     out.push_str(&format!("{} {}\n", lang.t("Status:"), status(s, t)));
@@ -61,11 +64,12 @@ pub fn text(s: &Session, t: &Task) -> String {
         let cats: Vec<String> = t.categories.iter().take(50).map(|c| one(c)).collect();
         out.push_str(&format!("{} {}\n", lang.t("Categories:"), cats.join(", ")));
     }
-    let notes: Vec<&str> = t.notes.lines().take(MAX_NOTE_LINES).collect();
+    // Each line as it is, whole: a line of notes is often a link (#2843).
+    let notes = crate::cmd::body_lines(&t.notes, MAX_NOTES);
     if notes.iter().any(|l| !l.trim().is_empty()) {
         out.push('\n');
         for line in notes {
-            out.push_str(&mailcraft_names::shown(line, 2_000));
+            out.push_str(&line);
             out.push('\n');
         }
     }

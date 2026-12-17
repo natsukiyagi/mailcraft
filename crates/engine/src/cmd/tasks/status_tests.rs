@@ -84,3 +84,14 @@ fn a_report_saves_the_message_being_written_and_opens_beside_it() {
     assert!(s.composing.iter().any(|c| !c.dirty && c.subject == "Unsaved"));
     assert_eq!(classify(&s, "tasks.statusReport", &json!({"id": id})), Access::Safe);
 }
+
+#[test]
+fn a_reports_notes_keep_a_long_link_whole() {
+    // #2843: a line of notes is text for the message, never cut for the screen.
+    let link = format!("https://meet.example.org/j/{}", "0123456789".repeat(250));
+    let mut s = session();
+    let id = s.mailbox.add_task(Task { title: "Call".into(), notes: format!("Join:\n{link}\n\nwith  two  spaces\u{202e}"), ..Default::default() });
+    let text = super::status::text(&s, s.mailbox.task(id).unwrap());
+    assert!(text.contains(&format!("\n{link}\n")), "{text}");
+    assert!(text.contains("\nwith  two  spaces\n") && !text.contains('…') && !text.contains('\u{202e}'), "{text}");
+}

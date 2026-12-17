@@ -126,9 +126,25 @@ fn one_line(text: &str, max: usize) -> String {
     mailcraft_names::shown(text, max)
 }
 
-/// The notes of an appointment, for a few lines of a message.
+/// Text from an appointment for one line of the message itself (its title, where it is): as
+/// [`one_line`] cleans it, but never cut with an ellipsis, for where it is is often a link
+/// (#2843). Past `max` characters, a sane bound, the rest is left off.
+fn line_out(text: &str, max: usize) -> String {
+    mailcraft_names::incoming(text, max).unwrap_or_default()
+}
+
+/// Most characters of an appointment's title in a summary.
+const MAX_TITLE: usize = 1_000;
+/// Most characters of where an appointment is, in a summary.
+const MAX_PLACE: usize = 2_000;
+/// Most characters of an appointment's notes in a summary, in whole lines.
+const MAX_NOTES: usize = 8_000;
+
+/// The notes of an appointment, for lines of a message: each line as it is, whole (a join link
+/// is often longer than a name on screen, #2843), without the empty ones, at most [`MAX_NOTES`]
+/// characters in all.
 fn notes_of(text: &str) -> String {
-    text.lines().map(|l| one_line(l, 200)).filter(|l| !l.is_empty()).take(12).collect::<Vec<_>>().join("\n")
+    crate::cmd::body_lines(text, MAX_NOTES).into_iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 fn day_said(w: Dated, d: Date) -> String {
@@ -291,8 +307,8 @@ fn item(e: &Event, start: DateTime, end: DateTime, detail: Detail) -> Item {
     let detail = if e.private { Detail::Availability } else { detail };
     let (title, location, notes) = match detail {
         Detail::Availability => (String::new(), String::new(), String::new()),
-        Detail::Limited => (one_line(&e.title, 200), String::new(), String::new()),
-        Detail::Full => (one_line(&e.title, 200), one_line(&e.location, 200), notes_of(&e.description)),
+        Detail::Limited => (line_out(&e.title, MAX_TITLE), String::new(), String::new()),
+        Detail::Full => (line_out(&e.title, MAX_TITLE), line_out(&e.location, MAX_PLACE), notes_of(&e.description)),
     };
     Item { start, end, all_day: e.all_day, show_as: e.show_as, title, location, notes }
 }

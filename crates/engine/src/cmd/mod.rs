@@ -764,6 +764,67 @@ pub fn message_json(s: &Session, m: &Message) -> Value {
     v
 }
 
+/// Text that goes into the body of a message (an appointment's or a task's notes), line by line
+/// (#2843): each line whole, as it was written, never closed up or cut with an ellipsis as a name
+/// on screen is, for a line is often a link. Control characters go (a tab stays; `\r\n`, a lone
+/// `\r`, NEL and the line and paragraph separators end a line), and so do format characters but a
+/// joiner, and the other characters that show nothing (`mailcraft_names`), which could hide text
+/// or turn it around. Trailing white space goes. At most `max` characters in all, a line's end
+/// counted as one: whole lines only, and the first that doesn't fit ends it, so what is made is
+/// bounded by `max`.
+pub(crate) fn body_lines(text: &str, max: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut used = 0usize;
+    let mut line = String::new();
+    let mut count = 0usize;
+    let mut chars = text.chars().peekable();
+    loop {
+        let c = chars.next();
+        let ends = match c {
+            None | Some('\n' | '\u{85}' | '\u{2028}' | '\u{2029}') => true,
+            Some('\r') => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                true
+            }
+            _ => false,
+        };
+        if ends {
+            if c.is_none() && line.is_empty() {
+                // Text that ends with a line's end has no empty line after it.
+                break;
+            }
+            let kept = line.trim_end();
+            let n = kept.chars().count();
+            // The line's end is counted with the line, so that empty lines are bounded too.
+            if used.saturating_add(n).saturating_add(1) > max {
+                break;
+            }
+            used = used.saturating_add(n).saturating_add(1);
+            out.push(kept.to_string());
+            line.clear();
+            count = 0;
+            if c.is_none() {
+                break;
+            }
+            continue;
+        }
+        let Some(c) = c else { break };
+        let keep =
+            c == '\t' || (!c.is_control() && !(mailcraft_names::is_format(c) && !mailcraft_names::is_joiner(c)) && !mailcraft_names::is_ignorable(c));
+        if keep {
+            count = count.saturating_add(1);
+            if used.saturating_add(count) > max {
+                // This line doesn't fit: it is left out whole, and so is the rest.
+                break;
+            }
+            line.push(c);
+        }
+    }
+    out
+}
+
 /// Bytes for a command's answer or from its params.
 pub fn base64_encode(bytes: &[u8]) -> String {
     mailcraft_charset::base64::STANDARD.encode(bytes)
