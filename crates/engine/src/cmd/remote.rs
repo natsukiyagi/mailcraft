@@ -797,10 +797,11 @@ pub fn stays_here(mailbox: &Mailbox, id: Id) -> bool {
 /// to everyone in it as the owner's invitation: it never goes there from here. The organizer's
 /// invitation is what puts it into the account's calendar, and the owner answers it there.
 pub fn organized_elsewhere(mailbox: &Mailbox, event: &Event) -> bool {
-    let mine = |email: &str| mailbox.accounts.iter().any(|account| account.email.trim().eq_ignore_ascii_case(email));
+    // The owner's addresses are every account's own and the sender addresses (aliases) it uses:
+    // a meeting the owner organized from an alias is the owner's own.
     keeper(mailbox, &event.origin).is_none()
         && !event.attendees.is_empty()
-        && event.organizer.as_ref().map(|who| who.email.trim()).is_some_and(|email| !email.is_empty() && !mine(email))
+        && event.organizer.as_ref().map(|who| who.email.trim()).is_some_and(|email| !email.is_empty() && !mailbox.is_owners(email))
 }
 
 /// Whether the events of `calendar` are the owner's own to be reminded of (#70): those of the

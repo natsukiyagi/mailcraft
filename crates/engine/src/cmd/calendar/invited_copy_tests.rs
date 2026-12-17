@@ -163,10 +163,34 @@ fn somebody_elses_meeting_is_not_edited_or_cut_into_a_servers_calendar() {
     let own = run(
         &mut s,
         "calendar.new",
-        json!({"title": "Retro", "start": "2026-10-16T10:00", "attendees": "cy@example.org", "send": false, "calendar": server}),
+        json!({"title": "Retro", "start": "2026-10-16T10:00", "attendees": "cy@example.org", "send": false, "calendar": copy.calendar}),
     );
     let own = own["id"].as_u64().unwrap();
-    assert!(!remote::organized_elsewhere(&s.mailbox, s.mailbox.event(own).unwrap()));
+    let made = s.mailbox.event(own).unwrap();
+    assert!(made.origin.is_local() && made.calendar == copy.calendar, "made here, not on the server");
+    assert!(!remote::organized_elsewhere(&s.mailbox, made));
     run(&mut s, "calendar.edit", json!({"id": own, "calendar": server, "send": true}));
     assert_eq!(creates(&s, account), [1]);
+}
+
+/// A meeting the owner organized from one of the account's sender addresses (an alias) is the
+/// owner's own, not somebody else's: it may still go into the account's calendar.
+#[test]
+fn a_meeting_organized_from_an_alias_is_the_owners() {
+    let mut s = Session::at(mailcraft_model::Mailbox::default(), now(), 0);
+    let added = s.run("account.add", &json!({"email": "ada@example.org", "name": "Ada", "incoming": {"host": "imap.example.org"}}));
+    let account = added.unwrap()["id"].as_u64().unwrap();
+    s.mailbox.account_mut(account).unwrap().sender_addresses =
+        vec![mailcraft_model::SenderAddress { email: "team@example.org".into(), ..Default::default() }];
+    let meeting = |organizer: &str| Event {
+        title: "Retro".into(),
+        start: clock(15, 10),
+        end: clock(15, 11),
+        organizer: Some(Address::new("", organizer)),
+        attendees: vec![Attendee { address: Address::new("Cy", "cy@example.org"), ..Default::default() }],
+        ..Default::default()
+    };
+    assert!(!remote::organized_elsewhere(&s.mailbox, &meeting("ada@example.org")));
+    assert!(!remote::organized_elsewhere(&s.mailbox, &meeting("Team@Example.org")), "the alias is the owner's");
+    assert!(remote::organized_elsewhere(&s.mailbox, &meeting("bo@example.org")));
 }
