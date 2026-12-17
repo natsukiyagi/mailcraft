@@ -916,7 +916,9 @@ pub fn confirmation(app: &MailApp, id: &str, params: &Value) -> Option<Question>
             if items.is_empty() || mailcraft_engine::cmd::remote::server_calendar_id(mb).is_none() {
                 return None;
             }
-            let meetings = items.iter().filter(|e| !e.attendees.is_empty()).count();
+            // (Somebody else's meeting never goes, and invites nobody: #1767.)
+            let theirs = |e: &mailcraft_model::Event| mailcraft_engine::cmd::remote::organized_elsewhere(mb, e);
+            let meetings = items.iter().filter(|e| !e.attendees.is_empty() && !theirs(e)).count();
             let count = tln!(
                 items.len(),
                 "{n} item is only on this computer, and not in your Outlook calendar.",

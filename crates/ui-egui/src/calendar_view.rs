@@ -6356,7 +6356,9 @@ mod tests {
         let own = mailbox.calendars.iter().find(|c| c.origin.is_local()).map(|c| c.id).unwrap();
         let here = mailbox.events.values().filter(|e| e.calendar == own).count();
         let meetings = mailbox.events.values().filter(|e| e.calendar == own && !e.attendees.is_empty()).count();
-        assert!(meetings > 0 && here > meetings);
+        // Somebody else's meetings never go there as the owner's own (#1767).
+        let theirs = mailbox.events.values().filter(|e| e.calendar == own && mailcraft_engine::cmd::remote::organized_elsewhere(mailbox, e)).count();
+        assert!(meetings > theirs && theirs > 0 && here > meetings);
         // Under the header: how many, and the way out. In the list: a line under the calendar.
         let button = rig.app.hit.rect("calendarLocalOnly", here as u64).expect("the line under the header");
         let (row, line) = (rig.app.hit.rect("calendar", own).unwrap(), rig.app.hit.rect("calendarLocalLine", own).expect("the line in the list"));
@@ -6385,12 +6387,11 @@ mod tests {
         rig.frames(3);
         assert_eq!(rig.app.session.mailbox.events.values().filter(|e| e.calendar == own).count(), meetings);
         assert!(rig.app.hit.rect("calendarLocalOnly", meetings as u64).is_some() && rig.app.hit.rect("calendarLocalOnly", here as u64).is_none());
-        // With the invitations: nothing is left on this computer, the calendar goes, and so do the lines.
+        // With the invitations: the owner's meetings go; somebody else's stay, and say so.
         rig.run("calendar.moveToAccount", json!({"send": true}));
         rig.frames(3);
-        assert!(rig.app.session.mailbox.calendar(own).is_none());
-        assert!(rig.app.hit.rect("calendarLocalLine", own).is_none() && rig.app.hit.rect("calendarLocalOnly", meetings as u64).is_none());
-        assert!(mailcraft_engine::cmd::remote::only_here(&rig.app.session.mailbox).is_empty());
+        assert_eq!(mailcraft_engine::cmd::remote::only_here(&rig.app.session.mailbox), [(own, theirs)]);
+        assert!(rig.app.hit.rect("calendarLocalOnly", theirs as u64).is_some() && rig.app.hit.rect("calendarLocalOnly", meetings as u64).is_none());
     }
 
     #[test]

@@ -16,6 +16,8 @@ mod hostile_tests;
 mod invitation;
 #[cfg(test)]
 mod invitation_tests;
+#[cfg(test)]
+mod invited_copy_tests;
 pub(crate) use invitation::{merge_answered_copies, same_organizer, tidy_imported};
 mod meeting;
 mod selection;
@@ -81,7 +83,7 @@ fn own_specs() -> Vec<CommandSpec> {
         CommandSpec::new("calendar.showCalendar", "Show Calendar", "Home › Manage Calendars", show_calendar)
             .params(r#"{"id": number, "value"?: bool (default: toggle)}"#),
         CommandSpec::new("calendar.moveToAccount", "Move to the Account's Calendar", "Home › Manage Calendars", move_to_account)
-            .params(r#"{"calendar"?: number (default: every calendar on this computer), "send"?: bool} — puts what is only on this computer into the main calendar of the account's server, so that it is in the owner's Outlook calendar too: an appointment simply moves; a meeting with people invited moves only with "send": true, which makes the server send them the invitation (with "send": false it stays where it is; with neither, and meetings among them, nothing is moved and the command says so); one that the account's calendar has already (the same title at the same time) is not made a second time there: the copy on this computer goes; what can't go says why. A calendar on this computer that is empty afterwards goes away. Answers {"moved": number, "already": number, "kept": [{"id", "title", "why"}], "calendar": number, "removed": number}"#),
+            .params(r#"{"calendar"?: number (default: every calendar on this computer), "send"?: bool} — puts what is only on this computer into the main calendar of the account's server, so that it is in the owner's Outlook calendar too: an appointment simply moves; a meeting with people invited moves only with "send": true, which makes the server send them the invitation (with "send": false it stays where it is; with neither, and meetings among them, nothing is moved and the command says so); one that the account's calendar has already (the same title at the same time) is not made a second time there: the copy on this computer goes; a meeting somebody else organizes (one answered here) never goes, which would invite everyone in it again as the owner's meeting: the copy goes when the account's calendar has that meeting (its UID and organizer), else it stays and says why; what can't go says why. A calendar on this computer that is empty afterwards goes away. Answers {"moved": number, "already": number, "kept": [{"id", "title", "why"}], "calendar": number, "removed": number}"#),
         CommandSpec::new("calendar.setCurrent", "Work in Calendar", "Home › Manage Calendars", set_current)
             .pure()
             .params(r#"{"id": number | null} — the calendar new events go into (null: the account's server calendar when there is one, else the mailbox's own)"#),
@@ -254,6 +256,9 @@ fn unsent(people: usize, doing: &str) -> CmdError {
 
 const TELLS_UPDATE: &str = "changing it makes the account's server send them an update by mail.";
 const TELLS_CANCEL: &str = "deleting it makes the account's server send them a cancellation by mail.";
+/// Why a meeting somebody else organizes, kept on this computer, isn't put into a calendar a
+/// server keeps (#1767, [`remote::organized_elsewhere`]).
+const OTHERS_MEETING: &str = "Somebody else organizes this meeting. Put into your account's calendar from here, it would be a new meeting that you organize, and everyone in it would be invited again. The organizer's invitation puts it into your account's calendar: answer it there.";
 const TELLS_INVITE: &str = "putting it into a calendar that an account's server keeps makes that server send them the invitation by mail.";
 
 /// The most days a series keeps as cancelled or changed: a change that would need more is refused.
@@ -727,7 +732,9 @@ pub fn mail_of(s: &Session, id: &str, v: &Value) -> Option<Mail> {
     };
     if kept_by(s, &before).is_none() {
         // One of the mailbox's own that goes into a server's calendar.
-        let arrives = e.calendar != before.calendar && served(s, e.calendar) && !e.attendees.is_empty();
+        // (Somebody else's meeting is refused, and asks about nothing: #1767.)
+        let arrives =
+            e.calendar != before.calendar && served(s, e.calendar) && !e.attendees.is_empty() && !remote::organized_elsewhere(&s.mailbox, &before);
         return arrives.then_some(Mail::Invitation(e.attendees.len()));
     }
     if before.origin.guest {
@@ -818,7 +825,10 @@ fn edit(s: &mut Session, v: &Value) -> CmdResult {
         send = may_change(s, v, &before, &e)?;
     } else if moved && served(s, e.calendar) {
         // One of the mailbox's own that goes into a server's calendar: a meeting is then one
-        // the server sends invitations for.
+        // the server sends invitations for. Never somebody else's (#1767).
+        if remote::organized_elsewhere(&s.mailbox, &before) {
+            return Err(fail(OTHERS_MEETING));
+        }
         writable(s, e.calendar)?;
         fits_server(s, &e)?;
         send = may_send(v, e.attendees.len(), TELLS_INVITE)?;
@@ -1309,7 +1319,9 @@ fn move_to_account(s: &mut Session, v: &Value) -> CmdResult {
         None => s.mailbox.calendars.iter().filter(|c| remote::keeper(&s.mailbox, &c.origin).is_none() && !c.is_subscribed()).map(|c| c.id).collect(),
     };
     let ids: Vec<Id> = s.mailbox.events.values().filter(|e| from.contains(&e.calendar)).map(|e| e.id).take(10_000).collect();
-    let meetings = ids.iter().filter(|id| s.mailbox.event(**id).is_some_and(|e| !e.attendees.is_empty())).count();
+    // (Somebody else's meeting never goes, so it asks about no invitations: #1767.)
+    let meetings =
+        ids.iter().filter(|id| s.mailbox.event(**id).is_some_and(|e| !e.attendees.is_empty() && !remote::organized_elsewhere(&s.mailbox, e))).count();
     let send = p::bool(v, "send");
     if meetings > 0 && send.is_none() {
         let which = if meetings == 1 { "1 of these is a meeting".to_string() } else { format!("{meetings} of these are meetings") };
@@ -1332,15 +1344,32 @@ fn move_to_account(s: &mut Session, v: &Value) -> CmdResult {
         let elsewhere = |other: &Event| s.mailbox.calendar(other.calendar).is_some_and(|c| remote::from_dav(&s.mailbox, c));
         s.mailbox.events.values().any(|other| same(other) && !elsewhere(other))
     };
+    // Somebody else's meeting that the account's server has too, by its `UID` and organizer: the
+    // copy an invitation answered here left (#1767). The server's is the meeting.
+    let invited_there = |s: &Session, e: &Event| {
+        let uid = e.uid.trim();
+        !uid.is_empty()
+            && s.mailbox.events.values().any(|other| {
+                other.origin.account == account
+                    && other.uid.trim().eq_ignore_ascii_case(uid)
+                    && invitation::same_organizer(other, e)
+                    && !s.mailbox.calendar(other.calendar).is_some_and(|c| remote::from_dav(&s.mailbox, c))
+            })
+    };
     for id in ids {
         let Some(before) = s.mailbox.event(id).cloned() else { continue };
-        if twin(s, &before) {
+        let theirs = remote::organized_elsewhere(&s.mailbox, &before);
+        if twin(s, &before) || (theirs && invited_there(s, &before)) {
             s.mailbox.remove_event(id)?;
             already += 1;
             continue;
         }
         let mut e = Event { calendar: target, ..before.clone() };
-        let why = if !e.attendees.is_empty() && send != Some(true) {
+        // Made on the server, somebody else's meeting would be a new one the owner organizes,
+        // sent to everyone in it (#1767): it stays, and its organizer's invitation puts it there.
+        let why = if theirs {
+            Some(OTHERS_MEETING.to_string())
+        } else if !e.attendees.is_empty() && send != Some(true) {
             Some("People are invited to it, and no invitations were to be sent.".to_string())
         } else {
             fits_server(s, &e).and_then(|()| remote::room_for_change(&s.mailbox)).err().map(|e| e.to_string())

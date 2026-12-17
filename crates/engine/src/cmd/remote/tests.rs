@@ -2996,7 +2996,10 @@ fn what_is_only_on_this_computer_says_so_and_can_be_moved_to_the_account() {
     assert_eq!(local.1, "On this computer");
     let here: Vec<Event> = own(&s).0;
     let meetings = here.iter().filter(|e| !e.attendees.is_empty()).count();
-    assert!(meetings > 0 && here.len() > meetings, "the sample has appointments and meetings of its own");
+    // Of them, those somebody else organizes never go (#1767): made there, each would be a new
+    // meeting of the owner's, sent to everyone in it.
+    let theirs = here.iter().filter(|e| super::organized_elsewhere(&s.mailbox, e)).count();
+    assert!(meetings > theirs && theirs > 0 && here.len() > meetings, "the sample has appointments and meetings of its own and of others");
     assert_eq!(super::only_here(&s.mailbox), [(local.0, here.len())]);
     assert!(super::stays_here(&s.mailbox, here[0].id) && !super::stays_here(&s.mailbox, first));
     // A copy of something the server has already: the same title at the same time.
@@ -3015,7 +3018,9 @@ fn what_is_only_on_this_computer_says_so_and_can_be_moved_to_the_account() {
     let appointments = here.len() - meetings;
     assert_eq!((moved["moved"].as_u64(), moved["already"].as_u64(), moved["calendar"].as_u64()), (Some(appointments as u64), Some(1), Some(server)));
     assert_eq!(moved["kept"].as_array().map(Vec::len), Some(meetings));
-    assert_eq!(moved["kept"][0]["why"], "People are invited to it, and no invitations were to be sent.");
+    let whys: Vec<&str> = moved["kept"].as_array().unwrap().iter().filter_map(|kept| kept["why"].as_str()).collect();
+    assert_eq!(whys.iter().filter(|why| **why == "People are invited to it, and no invitations were to be sent.").count(), meetings - theirs);
+    assert_eq!(whys.iter().filter(|why| why.starts_with("Somebody else organizes this meeting.")).count(), theirs);
     assert!(s.mailbox.event(twin).is_none());
     let told = ops(&s, account);
     assert_eq!((told.len(), told.iter().all(|op| op.kind == EventChangeKind::Create && op.fields.attendees.is_none())), (appointments, true));
@@ -3024,17 +3029,17 @@ fn what_is_only_on_this_computer_says_so_and_can_be_moved_to_the_account() {
     assert!(s.undo());
     assert_eq!((own(&s).0.len(), s.mailbox.event_changes.len()), (here.len() + 1, 0));
 
-    // With the owner's yes to the invitations, everything goes, and the calendar that is left
-    // empty goes away.
+    // With the owner's yes to the invitations, everything goes but somebody else's meetings,
+    // and the calendar keeps those.
     let moved = run(&mut s, "calendar.moveToAccount", json!({"send": true}));
     assert_eq!(
         (moved["moved"].as_u64(), moved["kept"].as_array().map(Vec::len), moved["removed"].as_u64()),
-        (Some(here.len() as u64), Some(0), Some(1))
+        (Some((here.len() - theirs) as u64), Some(theirs), Some(0))
     );
-    assert!(own(&s).0.is_empty() && super::only_here(&s.mailbox).is_empty());
-    assert!(s.mailbox.calendar(local.0).is_none());
+    assert_eq!(super::only_here(&s.mailbox), [(local.0, theirs)]);
+    assert!(own(&s).0.iter().all(|e| super::organized_elsewhere(&s.mailbox, e)));
     let told = ops(&s, account);
-    assert_eq!(told.iter().filter(|op| op.fields.attendees.as_ref().is_some_and(|people| !people.is_empty())).count(), meetings);
+    assert_eq!(told.iter().filter(|op| op.fields.attendees.as_ref().is_some_and(|people| !people.is_empty())).count(), meetings - theirs);
     assert!(s.mailbox.event_changes.iter().all(|change| change.kind == EventChangeKind::Create));
     assert!(s.mailbox.clone().repair().is_empty());
     // With no server calendar there is nowhere to move anything to, and nothing to say.

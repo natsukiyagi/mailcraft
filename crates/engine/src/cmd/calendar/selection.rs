@@ -568,6 +568,11 @@ fn checked(s: &Session, v: &Value) -> Result<Checked, CmdError> {
                 let after = Event { calendar: *destination, start: from, end: to, ..(*r.event).clone() };
                 super::meeting::movable(s, &r.event, &after, &who)?;
             }
+            // Somebody else's meeting kept on this computer never goes into a server's calendar,
+            // where it would be the owner's new meeting, sent to everyone in it (#1767).
+            if !stay && *destination != r.event.calendar && super::served(s, *destination) && remote::organized_elsewhere(&s.mailbox, &r.event) {
+                return Err(fail(super::OTHERS_MEETING));
+            }
             stays.push(stay);
         } else {
             stays.push(false);
@@ -672,6 +677,9 @@ fn cut_one(s: &mut Session, source: &Resolved, calendar: Id, start: DateTime, en
             }
         }
         None if moved && super::served(s, calendar) => {
+            if remote::organized_elsewhere(&s.mailbox, before) {
+                return Err(fail(super::OTHERS_MEETING));
+            }
             super::fits_server(s, &after)?;
             if !after.attendees.is_empty() {
                 // The account whose calendar it goes into organizes it from now on.

@@ -19209,6 +19209,11 @@ msgid "Somebody else"
 msgstr "Başka biri"
 
 #. what a command says
+#: crates/engine/src/cmd/calendar.rs
+msgid "Somebody else organizes this meeting. Put into your account's calendar from here, it would be a new meeting that you organize, and everyone in it would be invited again. The organizer's invitation puts it into your account's calendar: answer it there."
+msgstr ""
+
+#. what a command says
 #: crates/engine/src/cmd/calendar/meeting.rs
 #, fuzzy
 msgid "Somebody else organizes this meeting: it stays in the calendar its invitation came to."

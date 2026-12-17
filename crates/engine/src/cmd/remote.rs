@@ -790,6 +790,19 @@ pub fn stays_here(mailbox: &Mailbox, id: Id) -> bool {
     server_calendar(mailbox).is_some() && mailbox.event(id).is_some_and(|event| own(event.calendar))
 }
 
+/// Whether an event kept on this computer is a meeting somebody else organizes (#1767): people
+/// are in it, and its organizer is none of the mailbox's accounts. An invitation answered here
+/// before the account's server had its calendar is one. Put into a calendar a server keeps, it
+/// would be made there as a new meeting that the owner organizes, and the server would send it
+/// to everyone in it as the owner's invitation: it never goes there from here. The organizer's
+/// invitation is what puts it into the account's calendar, and the owner answers it there.
+pub fn organized_elsewhere(mailbox: &Mailbox, event: &Event) -> bool {
+    let mine = |email: &str| mailbox.accounts.iter().any(|account| account.email.trim().eq_ignore_ascii_case(email));
+    keeper(mailbox, &event.origin).is_none()
+        && !event.attendees.is_empty()
+        && event.organizer.as_ref().map(|who| who.email.trim()).is_some_and(|email| !email.is_empty() && !mine(email))
+}
+
 /// Whether the events of `calendar` are the owner's own to be reminded of (#70): those of the
 /// account's own calendars and of the ones kept on this computer. Not a shared mailbox's, not a
 /// calendar somebody shares with the account (they are the other person's to be reminded of), and
