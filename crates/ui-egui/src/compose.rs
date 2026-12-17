@@ -353,7 +353,11 @@ pub(crate) fn show_in(app: &mut MailApp, ui: &mut Ui, window: Option<u64>, keybo
             // Room to write above what comes under the text; but a signature laid out in the text
             // already ends it, and the original follows it as it goes out: room there would be
             // blank lines under a short signature that the message doesn't have.
-            let room = if editor::signature_in_text(app) && c.quote {
+            // An HTML signature drawn as it goes out under a new message follows the text as it does
+            // in the message, one blank line under it, as a signature laid out in the text does;
+            // the room to write is then under the signature (#2873).
+            let html_under_new = !c.quote && editor::html_signature(app).is_some();
+            let room = if (editor::signature_in_text(app) && c.quote) || html_under_new {
                 0.0
             } else if below {
                 8.0 * 19.0
@@ -362,6 +366,9 @@ pub(crate) fn show_in(app: &mut MailApp, ui: &mut Ui, window: Option<u64>, keybo
             };
             editor::show(app, ui, room, fresh && !focus_to);
             signature(app, ui);
+            if html_under_new {
+                room_under_signature(app, ui);
+            }
             if c.quote {
                 ui.add_space(8.0);
                 quote_links(app, ui);
@@ -786,6 +793,40 @@ fn signature(app: &mut MailApp, ui: &mut Ui) {
     app.hit.add("composeSignatureAsText", 0, edit.rect);
     if edit.clicked() {
         let _ = app.run("compose.signatureAsText", json!({"value": true}));
+    }
+}
+
+/// The rest of a new message's body under an HTML signature drawn as it goes out (#2873): the room
+/// to write the text above it no longer keeps, so a click anywhere in it puts the caret at the
+/// end of the owner's text and gives the body the keyboard, as a click under the text does.
+fn room_under_signature(app: &mut MailApp, ui: &mut Ui) {
+    let height = (ui.available_height() - 26.0).max(8.0 * 19.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    app.hit.add("composeUnderSignature", 0, rect);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    if !resp.clicked() || app.session.signature_edit.is_some() {
+        return;
+    }
+    // After the last paragraph of the owner's that has anything in it, not on the blank line that
+    // parts it from the signature; at the start when there is nothing yet.
+    let end = app.session.compose.as_ref().map(|c| {
+        let mut at = 0usize;
+        let mut end = 0usize;
+        for p in c.body.text().paragraphs().iter().take_while(|p| !p.signature) {
+            let chars = p.chars();
+            if chars > 0 {
+                end = at.saturating_add(chars);
+            }
+            at = at.saturating_add(chars).saturating_add(1);
+        }
+        end
+    });
+    if let Some(end) = end
+        && app.execute("compose.select", json!({"from": end})).is_ok()
+    {
+        app.want_body_focus();
     }
 }
 

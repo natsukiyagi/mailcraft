@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The room to write under the owner's text (#1732): a signature laid out in the text of a reply
 //! ends it, and the original in HTML starts right under it, however short the signature; the
-//! room stays where nothing in the text ends it.
+//! room stays where nothing in the text ends it. Under a new message, an HTML signature shown as it
+//! goes out follows the text too, and the room to write is under it (#2873).
 
 use egui::{Event, Modifiers, PointerButton, Rect};
 use serde_json::json;
@@ -180,4 +181,53 @@ fn a_click_at_the_end_of_the_signature_puts_the_caret_after_it() {
     h.run_steps(3);
     let end = h.state().session.compose.as_ref().unwrap().body.text().len();
     assert_eq!(sel(&h).head, end, "the caret is after the signature");
+}
+
+/// A new message under an HTML signature shown as it goes out, with `text` typed in it.
+fn new_under_html_signature(text: &str) -> Window {
+    let mut a = app();
+    a.execute("signature.html", json!({"name": "Standard", "html": "<p><b style=\"color:#1F6FEB\">Avery Quinn</b><br>Lumen Studio</p>"})).unwrap();
+    a.execute("signature.defaults", json!({"new": "Standard"})).unwrap();
+    a.execute("mail.new", json!({"to": "maya@lumen.example"})).unwrap();
+    if !text.is_empty() {
+        a.execute("compose.type", json!({"text": text})).unwrap();
+    }
+    let mut h = window(a);
+    h.run_steps(3);
+    assert!(super::editor::html_signature(h.state()).is_some(), "the signature is shown as it goes out");
+    h
+}
+
+/// The signature follows the text as it does in the message, not eight lines under it (#2873),
+/// and the rest of the window is still the body's to click in.
+#[test]
+fn a_new_message_shows_an_html_signature_right_under_its_text() {
+    let h = new_under_html_signature("Hi Maya, the drafts are ready.");
+    let body = rect(&h, "composeBody");
+    let signature = rect(&h, "composeSignature");
+    let under = rect(&h, "composeUnderSignature");
+    assert!(body.height() < ROOM, "no room kept above the signature: {body:?}");
+    assert!((0.0..=LINE).contains(&(signature.min.y - body.max.y)), "the signature is within a line of the text: {body:?} {signature:?}");
+    assert!(under.min.y >= signature.max.y && under.height() >= ROOM, "the room to write is under the signature: {signature:?} {under:?}");
+}
+
+#[test]
+fn a_click_under_an_html_signature_puts_the_caret_at_the_end_of_the_text() {
+    let text = "Hi Maya, the drafts are ready.";
+    let mut h = new_under_html_signature(text);
+    h.state_mut().execute("compose.select", json!({"from": 0})).unwrap();
+    h.run_steps(2);
+    let under = rect(&h, "composeUnderSignature");
+    super::tests::click(&mut h, under.center());
+    assert_eq!(sel(&h).head, text.chars().count(), "the caret is after the owner's text");
+    assert!(super::editor::has_focus(&h.ctx), "the body has the keyboard");
+}
+
+#[test]
+fn a_click_under_an_html_signature_of_an_empty_message_puts_the_caret_at_its_start() {
+    let mut h = new_under_html_signature("");
+    let under = rect(&h, "composeUnderSignature");
+    super::tests::click(&mut h, under.center());
+    assert_eq!(sel(&h).head, 0);
+    assert!(super::editor::has_focus(&h.ctx), "the body has the keyboard");
 }
