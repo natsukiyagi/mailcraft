@@ -1930,10 +1930,17 @@ fn remote_ops(s: &Session, account: Id, limit: usize) -> (Vec<RemoteOp>, usize) 
             }
         }
     }
+    // A flag change is asked for only in a mailbox the last complete listing named (#2911): one
+    // it left out is renamed or deleted there, and the change would be refused for ever, its
+    // problem keeping the account's gone folders from being settled. Nothing is lost: what the
+    // change is stays on the message, which goes with it into the folder kept on this computer
+    // when the mailbox is taken for gone; it is asked for again if the mailbox is listed again.
+    // It is never made in another mailbox for its UIDs alone.
+    let listed = |f: &&Folder| followed(f) && follows_a_mailbox(f);
     for m in mb.messages.values() {
         let Some(base) = m.synced.filter(|base| m.uid != 0 && base.uid == m.uid && m.account == account) else { continue };
         let Some([read, flagged, answered]) = flag_changes(m, base) else { continue };
-        let Some(folder) = folders.get(&m.folder).copied().filter(followed) else { continue };
+        let Some(folder) = folders.get(&m.folder).copied().filter(listed) else { continue };
         note(&|| Some(RemoteOp::Flags { folder: folder.remote.clone(), uid: m.uid, read, flagged, answered }));
     }
     (ops, count)

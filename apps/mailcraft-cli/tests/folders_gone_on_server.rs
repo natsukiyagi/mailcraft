@@ -161,3 +161,49 @@ fn folders_renamed_or_deleted_on_the_server_are_settled_after_two_listings() {
     assert!(errors.is_empty(), "{errors:?}");
     assert!(!r.imap.world().mailboxes.iter().any(|m| m.raw.contains("Trips")));
 }
+
+/// #2911: a message marked read here, not sent up yet, in a folder then renamed on the server
+/// (UIDVALIDITY and UIDs kept). The change can't be made in a mailbox the server no longer lists,
+/// and is not made in the renamed one for its UIDs alone: once a complete listing has left the
+/// old path out, it is no longer asked for there, so the folder is settled like any other, kept
+/// on this computer with the message as it is here (read). It was retried for ever before, and
+/// the error it left kept the account's gone folders from ever being settled.
+#[test]
+fn a_change_not_sent_doesnt_keep_a_renamed_folder_in_an_error_loop() {
+    let mut r = Rig::new();
+    let cars = r.following("Home/Shops/Cars").unwrap();
+    let tyres = r.s.mailbox.messages_in(cars).find(|m| m.subject == "Tyres").map(|m| m.id).unwrap();
+    r.s.run("mail.markRead", &json!({"ids": [tyres]})).unwrap();
+    {
+        let mut world = r.imap.world();
+        let Some(old) = world.mailboxes.iter_mut().find(|m| m.raw == "Home/Shops/Cars") else { panic!("no Cars") };
+        old.raw = "Home/Shops/Autos".into();
+    }
+
+    // The listing may be wrong once: the change waits, and the owner is told it couldn't go.
+    let errors = r.sync();
+    assert!(r.s.mailbox.folder(cars).is_some_and(|f| f.unlisted && f.account == r.account), "{errors:?}");
+    let autos = r.following("Home/Shops/Autos").expect("the renamed folder is there under its new name");
+    assert_eq!(r.subjects_in(autos), ["Car insurance", "Tyres"]);
+
+    // Left out again: settled. The message changed here has no copy, so the folder is kept on
+    // this computer, with the message read as it was made here.
+    let errors = r.sync();
+    assert!(!errors.iter().any(|e| e.contains("not on the server")), "{errors:?}");
+    let local = r.s.mailbox.local_account();
+    assert!(r.s.mailbox.folder(cars).is_some_and(|f| f.account == local && f.remote.is_empty()), "{errors:?}");
+    assert!(errors.iter().any(|e| e.contains("kept on this computer") && e.contains("\"Cars\"")), "{errors:?}");
+    assert!(r.s.mailbox.message(tyres).is_some_and(|m| m.read && m.folder == cars));
+    // Nothing of it reached the renamed mailbox by its UIDs.
+    let world = r.imap.world();
+    let renamed = world.mailboxes.iter().find(|m| m.raw == "Home/Shops/Autos").map(|m| m.messages.iter().all(|m| !m.flags.contains("\\Seen")));
+    assert_eq!(renamed, Some(true));
+    drop(world);
+
+    // And the runs after go through without a problem.
+    for _ in 0..3 {
+        let errors = r.sync();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+    assert!(r.s.mailbox.folders.iter().all(|f| !f.unlisted));
+}

@@ -881,3 +881,34 @@ fn a_part_kept_outside_memory_is_the_same_only_with_its_size_and_hash() {
     assert!(!Part::Kept(longer).same(Part::Here(bytes)), "same hash, other size");
     assert!(!Part::Kept(k).same(Part::Kept(longer)));
 }
+
+/// #2911: a flag change not sent yet is asked for only in a mailbox the last complete listing
+/// named. Left out, it would be refused for ever, and that problem kept the folder from being
+/// settled; listed again, it is asked for there again. Never in another mailbox for its UIDs.
+#[test]
+fn a_flag_change_waits_while_its_mailbox_is_left_out_of_the_listing() {
+    let mut r = rig();
+    for folder in [r.old, r.new] {
+        r.s.mailbox.folder_mut(folder).unwrap().uid_validity = 7;
+    }
+    let changed = r.server_mail(r.old, 1, "a");
+    r.s.mailbox.message_mut(changed).unwrap().read = true;
+    let asked =
+        |r: &Rig| -> Vec<String> { super::account::sync_request(&r.s, r.account).unwrap().ops.iter().map(|op| op.mailbox().to_string()).collect() };
+    assert_eq!(asked(&r), ["Old"]);
+    // A listing cut short says nothing of what it leaves out.
+    r.listing(&[], false);
+    assert_eq!(asked(&r), ["Old"]);
+    // A complete one that leaves it out: nothing is asked of a mailbox the server doesn't have.
+    r.listing(&[], true);
+    assert!(asked(&r).is_empty());
+    assert!(r.s.mailbox.message(changed).is_some_and(|m| m.read && m.synced.is_some_and(|s| !s.read)));
+    // Listed again (it was wrong once): the change goes.
+    r.listing(&["Old"], true);
+    assert_eq!(asked(&r), ["Old"]);
+    // Left out twice: the folder is kept on this computer with the change, and nothing waits.
+    r.gone_twice();
+    assert!(r.kept_here());
+    assert!(r.s.mailbox.message(changed).is_some_and(|m| m.read && m.folder == r.old));
+    assert!(asked(&r).is_empty());
+}
