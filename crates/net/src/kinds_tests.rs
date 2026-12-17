@@ -33,3 +33,32 @@ fn the_older_spam_flag_marks_the_junk_folder() {
     assert_eq!(kinds, [("Bulk", FolderKind::Junk), ("Junk E-mail", FolderKind::Custom)]);
     assert!(designated(&list[1], FolderKind::Junk));
 }
+
+/// #2854: a view that an ordinary folder here already follows stays in the plan, as that
+/// ordinary folder, once the server says it is a view (it began to, or gives its special-use
+/// flags only when asked): left out, the folder would be taken for one the server no longer has.
+/// A view a standard folder follows (Gmail's All Mail as Archive), or that none follows, stays out.
+#[test]
+fn a_view_an_ordinary_folder_follows_stays_in_the_plan() {
+    let list = [
+        mailbox("INBOX", &[]),
+        mailbox("Everything", &["\\All"]),
+        mailbox("Starred", &["\\HasNoChildren", "\\Flagged"]),
+        mailbox("Picked", &["\\Important"]),
+        mailbox("[Gmail]/All Mail", &["\\All"]),
+        mailbox("Unfollowed", &["\\Flagged"]),
+        mailbox("Gone", &["\\NonExistent", "\\All"]),
+    ];
+    let tied = [
+        ("Everything", FolderKind::Custom),
+        ("Starred", FolderKind::Custom),
+        ("Picked", FolderKind::Custom),
+        ("[Gmail]/All Mail", FolderKind::Archive),
+        ("Gone", FolderKind::Custom),
+    ];
+    let kinds: Vec<(&str, FolderKind)> = plan(&list, &tied).into_iter().map(|(m, kind)| (m.name.as_str(), kind)).collect();
+    assert_eq!(
+        kinds,
+        [("INBOX", FolderKind::Inbox), ("Everything", FolderKind::Custom), ("Starred", FolderKind::Custom), ("Picked", FolderKind::Custom)]
+    );
+}

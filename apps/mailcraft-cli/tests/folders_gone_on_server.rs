@@ -45,6 +45,18 @@ struct Rig {
 
 impl Rig {
     fn new() -> Rig {
+        Rig::with(vec![
+            mailbox("INBOX", 11, vec![message(1, "Hello")]),
+            mailbox("Home", 12, Vec::new()),
+            mailbox("Home/Shops", 13, Vec::new()),
+            mailbox("Home/Shops/Cars", 14, vec![message(1, "Car insurance"), message(2, "Tyres")]),
+            mailbox("Home/Trips", 15, Vec::new()),
+            mailbox("Home/Trips/Refunds", 16, vec![message(1, "Refund")]),
+            mailbox("Home/Trips/Refunds/2003", 17, vec![message(1, "Old refund")]),
+        ])
+    }
+
+    fn with(mailboxes: Vec<FakeMailbox>) -> Rig {
         let world = ImapWorld {
             user: "ada@example.org".into(),
             password: PASSWORD.into(),
@@ -54,15 +66,7 @@ impl Rig {
             // known to be the account's own, and nothing is settled.
             namespace: Some((String::new(), "/".into())),
             namespace_others: "((\"shared/\" \"/\")) NIL".into(),
-            mailboxes: vec![
-                mailbox("INBOX", 11, vec![message(1, "Hello")]),
-                mailbox("Home", 12, Vec::new()),
-                mailbox("Home/Shops", 13, Vec::new()),
-                mailbox("Home/Shops/Cars", 14, vec![message(1, "Car insurance"), message(2, "Tyres")]),
-                mailbox("Home/Trips", 15, Vec::new()),
-                mailbox("Home/Trips/Refunds", 16, vec![message(1, "Refund")]),
-                mailbox("Home/Trips/Refunds/2003", 17, vec![message(1, "Old refund")]),
-            ],
+            mailboxes,
             ..Default::default()
         };
         let imap = Fake::imap(world);
@@ -160,4 +164,52 @@ fn folders_renamed_or_deleted_on_the_server_are_settled_after_two_listings() {
     let errors = r.sync();
     assert!(errors.is_empty(), "{errors:?}");
     assert!(!r.imap.world().mailboxes.iter().any(|m| m.raw.contains("Trips")));
+}
+
+/// #2854: folders here that follow mailboxes the server only later says are views of others
+/// (`\All`, `\Flagged`, `\Important`: it gave its special-use flags only when asked, #1700, or
+/// began to give one) are still the server's, however many complete listings come: none is
+/// taken for gone, a rule that files into one stays on, and their mail still comes down. So is
+/// a standard folder that follows one (Archive on a mailbox both `\Archive` and `\All`).
+#[test]
+fn folders_whose_mailboxes_turn_out_to_be_views_are_not_taken_for_gone() {
+    let mut r = Rig::with(vec![
+        mailbox("INBOX", 11, vec![message(1, "Hello")]),
+        mailbox("Everything", 12, vec![message(1, "Kept")]),
+        mailbox("Starred", 13, vec![message(1, "Starred note")]),
+        mailbox("Picked", 14, Vec::new()),
+        FakeMailbox { flags: "\\Archive".into(), ..mailbox("Archive", 15, vec![message(1, "Old")]) },
+    ]);
+    let views = ["Everything", "Starred", "Picked"];
+    let followed: Vec<Id> = views.iter().map(|v| r.following(v).unwrap_or_else(|| panic!("{v}"))).collect();
+    let archive = r.following("Archive").unwrap();
+    assert_eq!(r.s.mailbox.folder(archive).map(|f| f.kind), Some(mailcraft_model::FolderKind::Archive));
+    let starred = followed[1];
+    let rule =
+        json!({"name": "Notes", "conditions": [{"type": "subjectContains", "value": "note"}], "actions": [{"type": "moveTo", "value": starred}]});
+    r.s.run("rules.add", &rule).unwrap();
+    {
+        let mut world = r.imap.world();
+        for (raw, flags) in
+            [("Everything", "\\All"), ("Starred", "\\HasNoChildren \\Flagged"), ("Picked", "\\Important"), ("Archive", "\\Archive \\All")]
+        {
+            world.mailbox(raw).flags = flags.into();
+        }
+    }
+    for run in 0..3 {
+        let errors = r.sync();
+        assert!(errors.is_empty(), "run {run}: {errors:?}");
+        for (view, id) in views.iter().zip(&followed) {
+            let f = r.s.mailbox.folder(*id);
+            assert!(f.is_some_and(|f| f.account == r.account && f.remote == *view && !f.unlisted && f.unlisted_runs == 0), "run {run}: {view}");
+        }
+        assert!(r.s.mailbox.folder(archive).is_some_and(|f| f.remote == "Archive" && !f.unlisted), "run {run}");
+        assert!(r.s.mailbox.rules.iter().all(|rule| rule.enabled), "run {run}");
+    }
+    assert_eq!(r.subjects_in(followed[0]), ["Kept"]);
+    // Still read: new mail in one comes down.
+    r.imap.world().mailbox("Starred").messages.push(message(2, "Second starred"));
+    let errors = r.sync();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(r.subjects_in(starred), ["Second starred", "Starred note"]);
 }

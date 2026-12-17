@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! What a server's mailboxes are for: special-use flags (RFC 6154) first, well-known names second.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mailcraft_model::FolderKind;
 use mailcraft_proto::imap::{Mailbox, Namespaces};
@@ -115,7 +115,10 @@ pub(crate) fn remote_name(mailbox: &Mailbox) -> String {
 }
 
 /// The mailboxes to synchronise, each with what it is for, the Inbox first. Mailboxes that
-/// can't be opened and views of other mailboxes are left out.
+/// can't be opened and views of other mailboxes are left out, except a view that an ordinary
+/// folder here already follows (`tied` as [`FolderKind::Custom`]): a server that gives its
+/// special-use flags only when asked (#1700), or that began to give one later, would otherwise
+/// have that folder taken for one it no longer has (#2854). It goes on being read as it was.
 ///
 /// Every standard kind is given to one mailbox at most: the one a local folder of that kind is
 /// already `tied` to (so a folder doesn't change its job because the server grew another
@@ -126,7 +129,12 @@ pub(crate) fn plan<'a>(mailboxes: &'a [Mailbox], tied: &[(&str, FolderKind)]) ->
 
 /// [`plan`], where the mailboxes of `others` are each an ordinary folder, never a standard one.
 pub(crate) fn plan_for<'a>(mailboxes: &'a [Mailbox], tied: &[(&str, FolderKind)], others: &Others) -> Vec<(&'a Mailbox, FolderKind)> {
-    let mut plan: Vec<(&Mailbox, FolderKind)> = mailboxes.iter().filter(|m| selectable(m) && !is_view(m)).map(|m| (m, FolderKind::Custom)).collect();
+    let followed: HashSet<&str> = tied.iter().filter(|(_, kind)| *kind == FolderKind::Custom).map(|(remote, _)| *remote).collect();
+    let mut plan: Vec<(&Mailbox, FolderKind)> = mailboxes
+        .iter()
+        .filter(|m| selectable(m) && (!is_view(m) || followed.contains(remote_name(m).as_str())))
+        .map(|m| (m, FolderKind::Custom))
+        .collect();
     let mut taken: Vec<FolderKind> = vec![FolderKind::Custom, FolderKind::Outbox];
     let mut give = |guess: &dyn Fn(&Mailbox) -> Option<FolderKind>| {
         for (mailbox, kind) in &mut plan {

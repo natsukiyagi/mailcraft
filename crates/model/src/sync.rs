@@ -919,6 +919,12 @@ pub struct SyncResult {
     /// ([`crate::Folder::unlisted`], #653).
     #[serde(skip_serializing_if = "is_false")]
     pub listed_all: bool,
+    /// The paths of mailboxes the server named with `listed` that a run doesn't read as folders
+    /// of their own: views of other mailboxes (Gmail's All Mail, `\All`, `\Flagged` and
+    /// `\Important`, RFC 6154) and an Exchange mailbox's folders that aren't mail. The server
+    /// has them: a folder here that follows one is never taken for one it no longer has (#2854).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub listed_unread: Vec<String>,
     /// The server's namespaces (RFC 2342), with the listing, when its NAMESPACE answer named
     /// them all in plain ASCII (#2208): whose a folder the listing leaves out is.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
@@ -1123,6 +1129,7 @@ impl SyncResult {
             folders: _,
             listed: _,
             listed_all: _,
+            listed_unread: _,
             namespaces: _,
             read_through: _,
             sent: _,
@@ -1170,7 +1177,8 @@ impl SyncResult {
         (self.partial, self.progress, self.step, self.stopped) = (later.partial, later.progress, later.step, later.stopped);
         self.timings.absorb(&later.timings);
         if !later.listed.is_empty() {
-            (self.listed, self.listed_all, self.namespaces) = (later.listed, later.listed_all, later.namespaces);
+            (self.listed, self.listed_all, self.listed_unread, self.namespaces) =
+                (later.listed, later.listed_all, later.listed_unread, later.namespaces);
         }
         self.read_through |= later.read_through;
         self.sent.extend(later.sent);

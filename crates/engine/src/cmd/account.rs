@@ -3939,8 +3939,16 @@ fn mark_unlisted(mb: &mut Mailbox, account: Id, result: &SyncResult) {
         .chain(result.created.iter().map(|c| (c.remote.as_str(), false)))
         .collect();
     let groups: HashMap<&str, bool> = result.listed.iter().filter(|f| f.holds_only).map(|f| (f.remote.as_str(), f.theirs)).collect();
+    // Named by the server but not read as a folder of its own, a view of others above all
+    // (#2854): there, and whose as the server's namespaces say, in doubt not the account's own.
+    let unread: HashSet<&str> = result.listed_unread.iter().map(String::as_str).collect();
+    let unread_theirs = |remote: &str| !result.namespaces.as_ref().is_some_and(|ns| ns.own(remote));
     for f in mb.folders.iter_mut().filter(|f| f.account == account && !f.remote.is_empty()) {
-        let there = named.get(f.remote.as_str()).or_else(|| groups.get(f.remote.as_str()).filter(|_| f.holds_only)).copied();
+        let there = named
+            .get(f.remote.as_str())
+            .or_else(|| groups.get(f.remote.as_str()).filter(|_| f.holds_only))
+            .copied()
+            .or_else(|| unread.contains(f.remote.as_str()).then(|| unread_theirs(&f.remote)));
         if let Some(theirs) = there {
             (f.unlisted, f.unlisted_runs, f.theirs) = (false, 0, Some(theirs));
         } else if result.listed_all {

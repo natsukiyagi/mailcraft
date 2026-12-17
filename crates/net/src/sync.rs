@@ -940,6 +940,20 @@ fn planned<'a>(mailboxes: &'a [Mailbox], tied: &[(&str, FolderKind)], microsoft:
     plan
 }
 
+/// The paths of the mailboxes in `mailboxes` that can be opened but that `plan` doesn't read
+/// (#2854), each once and at most [`MAX_FOLDERS`] of them.
+fn unread(mailboxes: &[Mailbox], plan: &[(&Mailbox, FolderKind)]) -> Vec<String> {
+    let read: HashSet<String> = plan.iter().map(|(mailbox, _)| kinds::remote_name(mailbox)).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    mailboxes
+        .iter()
+        .filter(|m| kinds::selectable(m))
+        .map(kinds::remote_name)
+        .filter(|remote| !remote.is_empty() && !read.contains(remote) && seen.insert(remote.clone()))
+        .take(MAX_FOLDERS)
+        .collect()
+}
+
 /// The server's namespaces for the engine to tell whose a folder that went was (#2208): none
 /// when it named no personal one (no NAMESPACE), when some of its answer was left out, or when
 /// one has a prefix that isn't plain ASCII (modified UTF-7 would spell it otherwise than the
@@ -1211,6 +1225,11 @@ fn exchange<'a>(run: &mut Run<'a>, sent: &[Message], host: Host) -> Option<Imap<
     let namespaces = run.out.namespaces.as_ref();
     for f in &mut run.out.listed {
         f.theirs |= !namespaces.is_some_and(|ns| ns.own(&f.remote));
+    }
+    // The mailboxes it named that aren't read as folders of their own are there all the same
+    // (#2854): views of others, and an Exchange mailbox's folders that aren't mail.
+    if !run.out.listed.is_empty() {
+        run.out.listed_unread = unread(&mailboxes, &plan);
     }
     // (Not when the list itself was cut at its caps, #2208: what it left out may be there.)
     run.out.listed_all = !run.out.listed.is_empty() && plan.len() <= MAX_FOLDERS && dropped == 0;

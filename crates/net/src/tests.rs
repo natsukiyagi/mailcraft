@@ -3543,3 +3543,16 @@ fn checking_an_account_uses_the_outgoing_servers_own_password() {
 
 #[path = "special_folders_tests.rs"]
 mod special_folders;
+
+/// #2854: the mailboxes the server lists that a run doesn't read as folders of their own (Gmail's
+/// All Mail) are named apart from the folders listed, so that a folder here that follows one
+/// (the Archive) is not taken for one the server no longer has. One that can't be opened isn't.
+#[test]
+fn the_mailboxes_listed_but_not_read_are_named_apart() {
+    let imap = gmail();
+    let result = sync(&request(account(Some(&imap), None), local_folders()));
+    assert_eq!(result.errors, Vec::<String>::new());
+    assert!(result.listed_all);
+    assert_eq!(result.listed_unread, ["[Gmail]/All Mail"]);
+    assert!(result.listed.iter().all(|f| f.remote != "[Gmail]/All Mail"));
+}
