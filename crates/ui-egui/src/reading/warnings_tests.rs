@@ -16,6 +16,9 @@ use crate::{MailApp, Services};
 /// Wednesday 2026-10-14 16:00 UTC.
 const NOW: i64 = 1_791_993_600;
 
+/// A real address longer than [`super::warnings`] cuts a name at (#2842).
+const LONG: &str = "pay.example.billing-department.account-security.verification@evil.example";
+
 type Window = egui_kittest::Harness<'static, MailApp>;
 
 fn mail(name: &str, email: &str, subject: &str, results: Option<&str>, html: Option<&str>) -> Message {
@@ -55,6 +58,7 @@ fn window() -> Window {
         ),
         mail("Lin Zhao", "lin.zhao@harborworks.example", "Plain", None, None),
         mail("Maya Okafor", "maya@lumen.example", "Colleague", None, None),
+        mail("billing@pay.example", LONG, "Long", None, None),
     ];
     let new = new.into_iter().enumerate().map(|(i, m)| Message { uid: i as u32 + 1, ..m }).collect();
     let result = SyncResult {
@@ -225,4 +229,56 @@ fn what_the_banner_shows_never_turns_round() {
     // A right-to-left override would show `lumen.example` for `lumen.elpmaxe`.
     assert_eq!(super::warnings::short("lumen.\u{202e}elpmaxe"), "lumen.elpmaxe");
     assert_eq!(super::warnings::short("\u{2067}Maya\u{2069} \u{200f}Okafor\u{061c}"), "Maya Okafor");
+}
+
+#[test]
+fn a_long_address_is_named_whole_domain_and_all() {
+    // #2842: the address was cut at 60 characters, and what went was where it came from.
+    let mut harness = window();
+    let long = open(&mut harness, "Long");
+    assert!(harness.state().hit.rect("senderWarnings", long).is_some());
+    assert!(says(&harness, "The name hides another address."));
+    assert!(says(&harness, &format!("but the message came from {LONG}.")));
+}
+
+#[test]
+fn addresses_domains_and_hosts_are_shown_whole_and_names_cut() {
+    use super::warnings::{address, host, short};
+    assert_eq!(address(LONG), LONG);
+    let domain = format!("{}.evil.example", ["account-security"; 13].join("."));
+    assert!(domain.len() > 200 && domain.len() <= 253, "{}", domain.len());
+    assert_eq!(host(&domain), domain);
+    assert_eq!(address(&format!("x@{domain}")), format!("x@{domain}"));
+    // A name keeps its start.
+    let name = "Billing Department Account Security Verification Team of Pay Example";
+    assert_eq!(short(name).chars().count(), 60);
+    assert!(short(name).starts_with("Billing Department") && short(name).ends_with('…'));
+    // Direction marks go from addresses and hosts too.
+    assert_eq!(address("a@lumen.\u{202e}elpmaxe"), "a@lumen.elpmaxe");
+    assert_eq!(host("\u{2067}lumen.example\u{2069}"), "lumen.example");
+}
+
+#[test]
+fn an_address_too_long_to_be_one_keeps_its_domain() {
+    use super::warnings::{address, host};
+    // Longer than an address may be: the local part gives way, the domain stays.
+    let hostile = format!("{}@evil.example", "ä".repeat(5_000));
+    let shown = address(&hostile);
+    assert_eq!(shown.chars().count(), 254);
+    assert!(shown.ends_with("…@evil.example"), "{shown}");
+    // A domain longer than any is cut at its start, keeping its end.
+    let huge = format!("{}.evil.example", "ü".repeat(5_000));
+    let shown = host(&huge);
+    assert_eq!(shown.chars().count(), 253);
+    assert!(shown.starts_with('…') && shown.ends_with("ü.evil.example"), "{shown}");
+    let shown = address(&format!("someone@{huge}"));
+    assert!(shown.chars().count() <= 254, "{}", shown.chars().count());
+    assert!(shown.ends_with("ü.evil.example"), "{shown}");
+    // No `@` at all: the end is kept.
+    let shown = address(&"é".repeat(1_000));
+    assert_eq!(shown.chars().count(), 254);
+    assert!(shown.starts_with('…'));
+    // Nothing, and nothing but marks.
+    assert_eq!(address(""), "");
+    assert_eq!(host("\u{202e}"), "");
 }

@@ -7,7 +7,7 @@
 //!
 //! What the check finds is the engine's ([`mailcraft_engine::Session::digital_signature`]):
 //! this only shows it. The signer's name and addresses come from the certificate in the message:
-//! data, shown cut short, never as ours.
+//! data, never as ours: a name cut short, an address whole (#2842).
 
 use egui::{Color32, Sense, Ui, vec2};
 use mailcraft_model::Message;
@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::Place;
 use super::remote::notice;
-use super::warnings::short;
+use super::warnings::{address, short};
 use crate::theme::{Tokens, regular, semibold};
 use crate::{MailApp, icons};
 
@@ -74,7 +74,7 @@ fn why_said(why: Why) -> &'static str {
 
 /// The bar's lead and its hue for `d`.
 fn lead(d: &DigitalSignature, t: &Tokens) -> (String, Color32) {
-    let signer = d.signer.as_ref().map(|s| short(s.addresses.first().map_or(s.name.as_str(), String::as_str))).unwrap_or_default();
+    let signer = d.signer.as_ref().map(|s| s.addresses.first().map_or_else(|| short(&s.name), |a| address(a))).unwrap_or_default();
     let fill = |template: &str| crate::i18n::fmt(template, &[("signer", &signer)]);
     match d.verdict {
         Verdict::Verified => (fill(tl!("Digitally signed by {signer}, and verified.")), t.green),
@@ -199,7 +199,7 @@ fn details(app: &mut MailApp, ui: &mut Ui, d: &DigitalSignature, m: &Message, t:
         });
     };
     if let Some(s) = &d.signer {
-        let addresses: Vec<String> = s.addresses.iter().take(4).map(|a| short(a)).collect();
+        let addresses: Vec<String> = s.addresses.iter().take(4).map(|a| address(a)).collect();
         let who = match (s.name.is_empty(), addresses.is_empty()) {
             (false, false) => format!("{} <{}>", short(&s.name), addresses.join(", ")),
             (true, false) => addresses.join(", "),

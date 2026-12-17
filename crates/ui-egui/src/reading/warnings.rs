@@ -8,7 +8,8 @@
 //!
 //! What the warnings are, and what they rest on, is the engine's
 //! ([`mailcraft_engine::Session::sender_warnings`]): this only shows them. Each says what it is
-//! about in plain words; the sender's own words are shown as data, cut short, never as ours.
+//! about in plain words; the sender's own words are shown as data, never as ours: a name cut short, an
+//! address, a domain or a host whole.
 
 use egui::{Rect, Sense, Ui, vec2};
 use mailcraft_model::Message;
@@ -21,24 +22,82 @@ use super::remote::notice;
 use crate::theme::{Tokens, regular, semibold};
 use crate::{MailApp, icons};
 
-/// The most characters of a name, an address or a host a line of the banner shows.
+/// The most characters of a name a line of the banner shows: the start of it, then an ellipsis.
 const SHOWN: usize = 60;
 
-/// `text` cut to [`SHOWN`] characters, with an ellipsis when it is longer.
+/// The most characters of an address the banner shows: the longest one may be (RFC 5321), so a
+/// real address is always shown whole.
+const ADDRESS: usize = 254;
+
+/// The most characters of a domain or a host the banner shows: the longest a domain name may be
+/// (RFC 1035), so a real one is always shown whole.
+const HOST: usize = 253;
+
 /// Whether `c` turns the direction of text round (or marks it), which would let a name or a
 /// domain show its letters in another order than they are written in (`moc.example`).
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+fn plain(text: &str) -> String {
+    text.chars().filter(|c| !is_bidi_control(*c)).collect()
+}
+
+/// `text`'s first characters, at most `max` of them, the last an ellipsis when it is longer.
+fn keep_start(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    match max {
+        0 => String::new(),
+        _ => text.chars().take(max - 1).chain(['…']).collect(),
+    }
+}
+
+/// `text`'s last characters, at most `max` of them, the first an ellipsis when it is longer.
+fn keep_end(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    match max {
+        0 => String::new(),
+        _ => ['…'].into_iter().chain(text.chars().skip(count.saturating_sub(max - 1))).collect(),
+    }
+}
+
+/// A name `text`, cut to [`SHOWN`] characters, with an ellipsis when it is longer.
 pub(super) fn short(text: &str) -> String {
-    let text: String = text.chars().filter(|c| !is_bidi_control(*c)).collect();
-    if text.chars().count() > SHOWN { text.chars().take(SHOWN - 1).chain(['…']).collect() } else { text }
+    keep_start(&plain(text), SHOWN)
+}
+
+/// An address `text` as a line names it: whole, domain and all (#2842). Only one longer than an
+/// address may be is cut, and then in its local part: what is after its `@`, the part that says
+/// whose it is, is kept (its end, should that alone be too long).
+pub(super) fn address(text: &str) -> String {
+    let text = plain(text);
+    if text.chars().count() <= ADDRESS {
+        return text;
+    }
+    match text.rsplit_once('@') {
+        Some((local, domain)) => {
+            let domain = keep_end(domain, HOST);
+            let room = ADDRESS.saturating_sub(domain.chars().count().saturating_add(1));
+            format!("{}@{domain}", keep_start(local, room))
+        }
+        None => keep_end(&text, ADDRESS),
+    }
+}
+
+/// A domain or a host `text` as a line names it: whole (#2842). Only one longer than a domain
+/// name may be is cut, at its start, so that the end, which says whose it is, is kept.
+pub(super) fn host(text: &str) -> String {
+    keep_end(&plain(text), HOST)
 }
 
 /// What a reason is called, and what it means for this message.
 fn said(w: &Warning, m: &Message, links: usize) -> (String, String) {
-    let real = short(m.from.email.trim());
+    let real = address(m.from.email.trim());
     let fill = |template: &str, pairs: &[(&str, &str)]| crate::i18n::fmt(template, pairs);
     match w {
         Warning::FailedCheck(Failed::DmarcPolicyNone) => (
@@ -72,14 +131,14 @@ fn said(w: &Warning, m: &Message, links: usize) -> (String, String) {
             tl!("Lookalike address.").to_string(),
             fill(
                 tl!("The sender's domain, {domain}, looks like {like}, which you correspond with, but it isn't the same."),
-                &[("domain", &short(domain)), ("like", &short(like))],
+                &[("domain", &host(domain)), ("like", &host(like))],
             ),
         ),
-        Warning::LinkMismatch { text_host, host, .. } => {
+        Warning::LinkMismatch { text_host, host: to, .. } => {
             let first = if text_host.is_empty() {
-                fill(tl!("A link whose text is mostly characters that aren't shown goes to {host}."), &[("host", &short(host))])
+                fill(tl!("A link whose text is mostly characters that aren't shown goes to {host}."), &[("host", &host(to))])
             } else {
-                fill(tl!("A link that reads {named} goes to {host}."), &[("named", &short(text_host)), ("host", &short(host))])
+                fill(tl!("A link that reads {named} goes to {host}."), &[("named", &host(text_host)), ("host", &host(to))])
             };
             let more = links.saturating_sub(1);
             let rest = if more > 0 { format!(" {}", tln!(more, "And {n} more link like it.", "And {n} more links like it.")) } else { String::new() };
@@ -97,14 +156,14 @@ fn said(w: &Warning, m: &Message, links: usize) -> (String, String) {
             tl!("A brand's name on another address.").to_string(),
             fill(
                 tl!("The sender's name says {brand}, but this message came from {real}, and {domain} isn't one of {brand}'s domains."),
-                &[("brand", &short(brand)), ("real", &real), ("domain", &short(domain))],
+                &[("brand", &short(brand)), ("real", &real), ("domain", &host(domain))],
             ),
         ),
         Warning::BrandLookalike { domain, brand } => (
             tl!("Looks like a brand.").to_string(),
             fill(
                 tl!("The sender's domain, {domain}, looks like {brand}'s, but it isn't one of {brand}'s domains."),
-                &[("domain", &short(domain)), ("brand", &short(brand))],
+                &[("domain", &host(domain)), ("brand", &short(brand))],
             ),
         ),
         Warning::DomainInName { shown, .. } => (
@@ -116,18 +175,18 @@ fn said(w: &Warning, m: &Message, links: usize) -> (String, String) {
             tl!("An address with no domain.").to_string(),
             fill(
                 tl!("The sender's address is at {domain}, an internet address with no domain name: real organisations rarely send from one."),
-                &[("domain", &short(domain))],
+                &[("domain", &host(domain))],
             ),
         ),
         Warning::MadeUpDomain { domain } => (
             tl!("A made-up domain.").to_string(),
             fill(
                 tl!("The sender's domain, {domain}, looks made by a machine or can't exist: real organisations rarely send from one."),
-                &[("domain", &short(domain))],
+                &[("domain", &host(domain))],
             ),
         ),
         Warning::External { domain } => {
-            (tl!("From outside your organisation.").to_string(), fill(tl!("The sender's address is at {domain}."), &[("domain", &short(domain))]))
+            (tl!("From outside your organisation.").to_string(), fill(tl!("The sender's address is at {domain}."), &[("domain", &host(domain))]))
         }
     }
 }
