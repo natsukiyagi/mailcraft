@@ -653,20 +653,44 @@ fn microsoft_loopback_allowed() -> bool {
 /// carries a marker ([`SyncResult::filing`]) waits there to go up until the server took it
 /// (`placed`): one that didn't get there is put there by a later run, which looks for it first
 /// (#2657). One without a marker that didn't get there is said (`unfiled`). A server without a
-/// mailbox for sent mail gets none: the copy here is the one there is. Returns whether the
-/// connection is still good.
+/// mailbox for sent mail gets none: the copy here is the one there is. A copy the server filed
+/// there itself when the message went, as many servers do with what is sent through them, is
+/// the copy: none goes up beside it (#2864). Returns whether the connection is still good.
 fn file_sent(
     imap: &mut Imap<Stream<'_>>,
     plan: &[(&Mailbox, FolderKind)],
     sent: &[Message],
-    sent_items: Option<Id>,
+    sent_items: Option<&FolderState>,
     result: &mut SyncResult,
 ) -> bool {
     let Some((mailbox, _)) = plan.iter().find(|(_, kind)| *kind == FolderKind::Sent) else {
         result.unfiled.extend(sent.iter().map(|m| m.id));
         return true;
     };
+    let mut looking = ServerFiled { uid_validity: None, taken: Vec::new() };
     for (at, message) in sent.iter().enumerate() {
+        match looking.copy_of(imap, mailbox, sent_items, message) {
+            Ok(Some((uid_validity, uid, flags))) => {
+                // Filed by the server: the mailbox is told where, as for a copy put there.
+                if !message.placed.is_empty() {
+                    let to_folder = sent_items.map(|f| f.id).unwrap_or_default();
+                    result.placed.push(Placed { message: message.id, to_folder, uid, uid_validity, flags, original: false });
+                }
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                result.problem(said!(
+                    "Couldn't keep a copy of \"{subject}\" on the server: {error}",
+                    subject = subject_said(message),
+                    error = Arg::said(e.said())
+                ));
+                // Nothing set out: those with a marker wait to go up, and the next run looks for
+                // them there first; the others aren't kept there.
+                result.unfiled.extend(sent.iter().skip(at).filter(|m| m.placed.is_empty()).map(|m| m.id));
+                return false;
+            }
+        }
         // The sender's own copy says who got a blind copy.
         let options = WriteOptions { include_bcc: true, offset_minutes: mailcraft_time::local_offset_minutes(message.date) };
         let written = mailcraft_mime_model::write_placed(message, &options, &message.placed);
@@ -675,7 +699,7 @@ fn file_sent(
                 if !message.placed.is_empty() {
                     let (uid_validity, uid) = appended.map_or((0, 0), |a| (a.uid_validity, a.uid));
                     let flags = RemoteFlags { read: true, uid, ..Default::default() };
-                    let to_folder = sent_items.unwrap_or_default();
+                    let to_folder = sent_items.map(|f| f.id).unwrap_or_default();
                     // Whether it went up as the bytes it went as (a signed or encrypted one, #30).
                     let original = mailcraft_mime_model::writes_original(message);
                     result.placed.push(Placed { message: message.id, to_folder, uid, uid_validity, flags, original });
@@ -705,6 +729,82 @@ fn file_sent(
         }
     }
     true
+}
+
+/// Most messages of the mailbox for sent mail with a sent message's Message-ID read, newest
+/// first, to find the copy the server filed itself ([`ServerFiled::copy_of`]).
+const MAX_FILED_LOOKED_AT: usize = 3;
+
+/// The look [`file_sent`] takes in the server's mailbox for sent mail before it puts a copy
+/// there: the mailbox's `UIDVALIDITY` once it is open, and the UIDs already taken for a copy.
+struct ServerFiled {
+    uid_validity: Option<u32>,
+    taken: Vec<u32>,
+}
+
+impl ServerFiled {
+    /// The copy of `message` that the server put in `mailbox` (the one for sent mail, which
+    /// `folder` follows here) by itself as the message went, as many servers do (#2864): the
+    /// newest there with its Message-ID that the mailbox here doesn't know already. Its
+    /// `UIDVALIDITY`, UID and flags. None when there is none, or it can't be told: no Message-ID
+    /// to look for, a server that won't be asked, or the mailbox numbered anew since it was
+    /// last read (a known message there could not be told from a new one). `Err` only when the
+    /// connection went.
+    fn copy_of(
+        &mut self,
+        imap: &mut Imap<Stream<'_>>,
+        mailbox: &Mailbox,
+        folder: Option<&FolderState>,
+        message: &Message,
+    ) -> Result<Option<(u32, u32, RemoteFlags)>, NetError> {
+        let Some(id) = mailcraft_mime::written_message_id(&message.message_id).filter(|id| mailcraft_proto::imap::searchable(id)) else {
+            return Ok(None);
+        };
+        let uid_validity = match self.uid_validity {
+            Some(uid_validity) => uid_validity,
+            None => {
+                // (One the server won't open isn't asked for again in this run.)
+                let opened = imap.select(&mailbox.raw, true);
+                let uid_validity = opened.as_ref().map_or(0, |selected| selected.uid_validity);
+                self.uid_validity = Some(uid_validity);
+                if let Err(e) = opened {
+                    return not_fatal(e);
+                }
+                uid_validity
+            }
+        };
+        if uid_validity == 0 || folder.is_some_and(|f| f.uid_validity != 0 && f.uid_validity != uid_validity) {
+            return Ok(None);
+        }
+        let found = match imap.uid_search_header("Message-ID", &id) {
+            Ok(found) => found,
+            Err(e) => return not_fatal(e),
+        };
+        let known = folder.map_or(&[][..], |f| f.known_uids.as_slice());
+        let new = found.into_iter().rev().filter(|uid| !known.contains(uid) && !self.taken.contains(uid));
+        for uid in new.take(MAX_FILED_LOOKED_AT) {
+            let fetched = match imap.uid_fetch_header(uid) {
+                Ok(Some(fetched)) => fetched,
+                Ok(None) => continue,
+                Err(e) => match not_fatal::<()>(e) {
+                    Ok(_) => continue,
+                    Err(e) => return Err(e),
+                },
+            };
+            // The server finds a part of a header's text: what it found is read to be sure.
+            if mailcraft_mime::carries_field(fetched.body.as_deref().unwrap_or_default(), "Message-ID", &id) {
+                self.taken.push(uid);
+                return Ok(Some((uid_validity, uid, remote_flags(&fetched).at(uid))));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// `e` as nothing found when the connection is still good, and as itself when it went.
+fn not_fatal<T>(e: ProtoError) -> Result<Option<T>, NetError> {
+    let e = NetError::from(e);
+    if e.is_fatal() { Err(e) } else { Ok(None) }
 }
 
 /// A marker for the copy of a sent message this run keeps on the server ([`SENT_COPY_MARKER`]):
@@ -1225,7 +1325,7 @@ fn exchange<'a>(run: &mut Run<'a>, sent: &[Message], host: Host) -> Option<Imap<
     imap.get_mut().watch(None);
     if !owed.is_empty() {
         run.hand_over_in(&imap, SyncStep::new(SyncStage::Filing, "", 0, 0));
-        let sent_items = request.folders.iter().find(|f| f.kind == FolderKind::Sent).map(|f| f.id);
+        let sent_items = request.folders.iter().find(|f| f.kind == FolderKind::Sent);
         if !file_sent(&mut imap, &plan, sent, sent_items, &mut run.out) {
             return None;
         }

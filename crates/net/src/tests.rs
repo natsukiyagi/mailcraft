@@ -2263,6 +2263,54 @@ fn the_provider_can_keep_sent_copies_without_an_imap_append() {
     assert_eq!((copy.uid, copy.message_id.as_str()), (4, "mirrored@example.org"));
 }
 
+/// A provider that files what is sent through it in Sent itself, as many do beside Microsoft's
+/// and Google's: the reply it filed is the copy, and none goes up beside it (#2864).
+#[test]
+fn a_reply_the_server_filed_itself_is_not_kept_there_twice() {
+    for uidplus in [true, false] {
+        let imap = two_way(true, uidplus);
+        let smtp = Fake::smtp(smtp_world());
+        let folders = synced_folders(&imap);
+        let reply = Message {
+            message_id: "reply.2864@example.org".into(),
+            in_reply_to: "question@example.org".into(),
+            subject: "Re: Hello".into(),
+            ..hello()
+        };
+        let replying = SyncRequest { outbox: vec![reply], ..request(account(Some(&imap), Some(&smtp)), folders.clone()) };
+        let mut result = SyncResult::default();
+        sync_with(&replying, &AtomicBool::new(false), &mut |piece| {
+            if !piece.sent.is_empty() {
+                // The provider files the message it just accepted over SMTP.
+                let body = smtp.world().delivered[0].data.as_bytes().to_vec();
+                let copy = FakeMessage { body, ..message(4, "", "Re: Hello") };
+                imap.world().mailbox("Sent Items").messages.push(copy);
+            }
+            result.absorb(piece);
+        });
+        assert!(result.errors.is_empty() && result.unfiled.is_empty(), "{result:?}");
+        assert_eq!((result.sent.as_slice(), result.filed.as_slice()), (&[9][..], &[9][..]));
+        // Sent once, and on the server once: its own copy, not a second one from here.
+        assert_eq!((smtp.world().delivered.len(), sent(&imap, "APPEND")), (1, 0), "UIDPLUS {uidplus}");
+        assert_eq!(server_uids(&imap, "Sent Items"), [3, 4]);
+        // The mailbox is told where the copy is, as for one it put there, and matches it.
+        assert_eq!(result.placed.iter().map(|p| (p.message, p.uid, p.uid_validity)).collect::<Vec<_>>(), [(9, 4, 21)]);
+        let copy = &delta(&result, "Sent Items").new;
+        assert_eq!(copy.iter().map(|m| (m.uid, m.message_id.as_str())).collect::<Vec<_>>(), [(4, "reply.2864@example.org")]);
+
+        // A copy of another message with that id, known here already, is not the server's copy
+        // of this one: this one goes up.
+        let mut folders = applied(&folders, &result);
+        let again = Message { id: 10, ..replying.outbox[0].clone() };
+        let result = sync(&SyncRequest { outbox: vec![again], ..request(account(Some(&imap), Some(&smtp)), folders.clone()) });
+        assert!(result.errors.is_empty(), "{result:?}");
+        assert_eq!(sent(&imap, "APPEND"), 1);
+        assert_eq!(server_uids(&imap, "Sent Items"), [3, 4, 5]);
+        folders = applied(&folders, &result);
+        assert!(folders.iter().any(|f| f.remote == "Sent Items" && f.known_uids.contains(&5)));
+    }
+}
+
 #[test]
 fn a_copy_of_what_was_sent_is_kept_on_the_server() {
     let imap = two_way(true, true);
