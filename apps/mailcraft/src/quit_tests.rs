@@ -253,3 +253,13 @@ fn minimizing_without_a_close_request_is_left_to_the_desktop() {
     let (_, commands) = tray_frame(&Context::default(), &mut app, false, true);
     assert!(commands.is_empty());
 }
+
+/// #2312: the record says whether a close came from MailCraft's own Quit or from the window
+/// system, so that a window closed by another program shows as such.
+#[test]
+fn the_record_says_where_a_close_came_from() {
+    let own = close_cause(true, Some(true), Some(false));
+    assert!(own.contains("MailCraft's own Quit") && own.contains("focused: yes") && own.contains("minimized: no"), "{own}");
+    let outside = close_cause(false, Some(false), None);
+    assert!(outside.contains("the window system") && outside.contains("focused: no") && outside.contains("minimized: unknown"), "{outside}");
+}

@@ -87,6 +87,8 @@ fn on_frame_with_tray(ctx: &Context, app: &mut MailApp, tray_available: bool, ta
     }
     if ctx.input(|i| i.viewport().close_requested()) {
         let explicit = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("mailcraft.explicitQuit"))).unwrap_or(false);
+        let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
+        log::info!("{}", close_cause(explicit, focused, minimized));
         if explicit || app.quit_requested {
             mailcraft_ui_egui::close_to_tray::cancel_notice(ctx);
         }
@@ -101,6 +103,22 @@ fn on_frame_with_tray(ctx: &Context, app: &mut MailApp, tray_available: bool, ta
     decide(ctx, app);
     // Last, so it sees a `CancelClose` sent above and leaves that close alone.
     take_over(ctx)
+}
+
+/// What the record says of a close the window was asked for (#2312): MailCraft's own Quit (the
+/// tray's or the app menu's, a question answered, `app.quit`), which is the one way the program
+/// closes its own window ([`request`]), or the window system's: the close button, Alt+F4, the
+/// taskbar, or another program sending the window a close (on Windows, `WM_CLOSE`). With
+/// whether the window had the keyboard and was minimized, so that a report says which it was.
+/// Nothing else: no name, address or title.
+fn close_cause(explicit: bool, focused: Option<bool>, minimized: Option<bool>) -> String {
+    let state = |v: Option<bool>| match v {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    };
+    let from = if explicit { "MailCraft's own Quit" } else { "the window system (close button, keyboard, taskbar or another program)" };
+    format!("the window was asked to close by {from}; focused: {}, minimized: {}", state(focused), state(minimized))
 }
 
 /// The app's say on leaving, the same on every platform. A close the window was asked for (its
