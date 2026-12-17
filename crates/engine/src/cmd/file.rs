@@ -42,7 +42,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("file.exportContacts", "Export Contacts", "File › Open & Export", export_contacts).pure().params(r#"{"ids"?: [number], "path"?: string} — .vcf"#),
         CommandSpec::new("file.info", "Info", "File › Info", info).pure(),
         CommandSpec::new("file.options", "Options", "File", options).pure().params(
-            r#"{"clock"?: "auto" (the interface language's) | "12" | "24" (independent of the language), "twelveHour"?: bool, "weekStart"?: "sun"|"mon"|…, "workDays"?: ["mon",…], "workStart"?: 0-23, "workEnd"?: 1-24, "markReadOnOpen"?: bool, "afterRemoval"?: "below" | "above" (which message is selected after the selected one is archived, deleted or moved), "readDelay"?: 0-999 (seconds a message stays in the reading pane before it is marked read; 0: at once), "defaultReminder"?: minutes | null, "quoteOnReply"?: bool, "autoLists"?: bool, "autoCapitalize"?: bool, "previewLines"?: 0-3, "syncLimit"?: number, "syncMinutes"?: 0-1440 (0: only when asked)}"#,
+            r#"{"clock"?: "auto" (the interface language's) | "12" | "24" (independent of the language), "twelveHour"?: bool, "weekStart"?: "sun"|"mon"|…, "workDays"?: ["mon",…], "workStart"?: 0-23, "workEnd"?: 1-24, "markReadOnOpen"?: bool, "afterRemoval"?: "below" | "above" (which message is selected after the selected one is archived, deleted or moved), "readDelay"?: 0-999 (seconds a message stays in the reading pane before it is marked read; 0: at once), "defaultReminder"?: minutes | null, "quoteOnReply"?: bool, "autoLists"?: bool, "autoCapitalize"?: bool, "previewLines"?: 0-3, "syncLimit"?: number, "syncMinutes"?: 0-1440 (0: only when asked), "searchDeletedItems"?: bool (a search of the mailbox in view or of every mailbox finds mail in Deleted Items too; on by default)}"#,
         ),
     ]
 }
@@ -678,6 +678,9 @@ fn options(s: &mut Session, v: &Value) -> CmdResult {
     }
     if let Some(n) = p::u64(v, "syncMinutes") {
         prefs.sync_minutes = n.min(1440) as u32;
+    }
+    if let Some(b) = p::bool(v, "searchDeletedItems") {
+        prefs.search_deleted_items = b;
     }
     s.prefs = prefs;
     serde_json::to_value(&s.prefs).map_err(|e| fail(e.to_string()))

@@ -9009,6 +9009,11 @@ msgid "Include"
 msgstr "Includere"
 
 #. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Include Deleted Items when searching the current mailbox or all mailboxes"
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/report_problem.rs
 #, fuzzy
 msgid "Include diagnostics"
@@ -9550,6 +9555,11 @@ msgstr "Opțiuni E-mail nedorit"
 #, fuzzy
 msgid "Junk E-mail Options…"
 msgstr "Opțiuni E-mail nedorit…"
+
+#. interface
+#: crates/ui-egui/src/backstage.rs
+msgid "Junk E-mail is left out of those searches either way. A search of Deleted Items itself always looks there."
+msgstr ""
 
 #. name
 #: crates/model/src/mailbox.rs

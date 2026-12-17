@@ -166,6 +166,7 @@ fn results_come_fifty_a_page_newest_first_and_mail_here_shows_once_locally() {
 #[test]
 fn what_graph_doesnt_understand_is_checked_here_and_deleted_mail_stays_out_of_everywhere() {
     let (mut s, _, owner, _) = session();
+    s.run("file.options", &json!({"searchDeletedItems": false})).unwrap();
     s.run("account.removeSharedMailbox", &json!({"address": SHARED})).unwrap();
     search(&mut s, "budget is:unread -draft", "everywhere");
     let request = asked(&mut s).remove(0);
@@ -317,11 +318,12 @@ fn nothing_goes_to_the_server_for_a_search_it_cant_understand() {
 }
 
 /// #493: Current Mailbox and Subfolders ask the account in view alone, for all of it; what comes
-/// back is kept as the search here keeps it: the mailbox without Deleted Items, or what is under
-/// the folder in view.
+/// back is kept as the search here keeps it: the mailbox without Deleted Items (when the owner
+/// turned off searching it), or what is under the folder in view.
 #[test]
 fn current_mailbox_and_subfolders_ask_the_account_in_view_and_keep_what_they_look_at() {
     let (mut s, _, owner, shared) = session();
+    s.run("file.options", &json!({"searchDeletedItems": false})).unwrap();
     let replies = || {
         vec![
             found("AAkA-in", "in", "Budget in", NOW),
@@ -375,4 +377,25 @@ fn a_received_day_is_sent_with_exact_utc_bounds_and_late_results_are_ignored() {
     assert_ne!(next.ticket, request.ticket);
     assert_eq!(answer(&mut s, &request, messages, "")["stale"], true);
     assert!(subjects(&s).is_empty());
+}
+
+/// #2848: by default, what the server finds in Deleted Items is kept for Current Mailbox and All
+/// Mailboxes, as the search here finds it; turning that off is another search.
+#[test]
+fn deleted_mail_the_server_finds_is_kept_by_default() {
+    let (mut s, _, owner, _) = session();
+    s.run("account.removeSharedMailbox", &json!({"address": SHARED})).unwrap();
+    s.view.folder = s.mailbox.folder_by_server(owner, "in").unwrap();
+    let replies = || vec![found("AAkA-in", "in", "Budget in", NOW), found("AAkA-de", "de", "Budget deleted", NOW - 120)];
+    for scope in ["mailbox", "everywhere"] {
+        search(&mut s, "budget", scope);
+        let request = asked(&mut s).remove(0);
+        answer(&mut s, &request, replies(), "");
+        assert_eq!(subjects(&s), ["Budget in", "Budget deleted"], "{scope}");
+    }
+    s.run("file.options", &json!({"searchDeletedItems": false})).unwrap();
+    assert!(!crate::cmd::search_server::is_current(&s), "another search");
+    let request = asked(&mut s).remove(0);
+    answer(&mut s, &request, replies(), "");
+    assert_eq!(subjects(&s), ["Budget in"]);
 }

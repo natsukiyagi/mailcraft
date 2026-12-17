@@ -94,9 +94,10 @@ fn current_mailbox_finds_mail_in_every_folder_of_its_account_and_none_of_another
 }
 
 #[test]
-fn current_mailbox_leaves_out_deleted_items_and_junk_as_all_mailboxes_does() {
+fn current_mailbox_leaves_out_deleted_items_and_junk_as_all_mailboxes_does_when_deleted_items_is_not_searched() {
     let mut t = two();
     let s = &mut t.s;
+    run(s, "file.options", json!({"searchDeletedItems": false}));
     let account = s.mailbox.folder(t.inbox).unwrap().account;
     let deleted = s.mailbox.folder_of_kind(account, FolderKind::Deleted).unwrap();
     let junk = s.mailbox.folder_of_kind(account, FolderKind::Junk).unwrap();
@@ -167,4 +168,44 @@ fn the_online_archive_is_searched_as_a_mailbox_of_its_own() {
     run(&mut s, "view.search", json!({"query": ""}));
     run(&mut s, "folder.select", json!({"id": inbox}));
     assert_eq!(found(&mut s, "report", "mailbox"), ["report this year"]);
+}
+
+/// #2848: mail moved to Deleted Items (Gmail's `[Gmail]/Trash` is one) is found by a search of
+/// the mailbox in view or of every mailbox, and of the folders under it; Junk E-mail stays out.
+#[test]
+fn current_mailbox_and_all_mailboxes_find_deleted_items_by_default() {
+    let mut t = two();
+    let s = &mut t.s;
+    assert!(s.prefs.search_deleted_items, "on by default");
+    let account = s.mailbox.folder(t.inbox).unwrap().account;
+    let deleted = s.mailbox.folder_of_kind(account, FolderKind::Deleted).unwrap();
+    let junk = s.mailbox.folder_of_kind(account, FolderKind::Junk).unwrap();
+    let under_deleted = id_of(&run(s, "folder.new", json!({"name": "Old", "parent": deleted})));
+    let other_deleted = s.mailbox.folder_of_kind(s.mailbox.folder(t.other_inbox).unwrap().account, FolderKind::Deleted).unwrap();
+    put(s, t.inbox, "report kept");
+    put(s, junk, "report junk");
+    put(s, other_deleted, "report deleted by bob");
+    // Deleted as the owner deletes it: moved to Deleted Items.
+    let gone = put(s, t.inbox, "report deleted");
+    run(s, "mail.delete", json!({"ids": [gone]}));
+    assert_eq!(s.mailbox.message(gone).unwrap().folder, deleted);
+    put(s, under_deleted, "report deleted long ago");
+    run(s, "folder.select", json!({"id": t.inbox}));
+    assert_eq!(found(s, "report", "mailbox"), ["report deleted", "report deleted long ago", "report kept"]);
+    assert_eq!(found(s, "report", "everywhere"), ["report deleted", "report deleted by bob", "report deleted long ago", "report kept"]);
+    assert_eq!(found(s, "report", "folder"), ["report kept"]);
+    // Turned off, the same search in view leaves them out at once; on again, finds them again.
+    run(s, "file.options", json!({"searchDeletedItems": false}));
+    assert_eq!(found(s, "report", "everywhere"), ["report kept"]);
+    run(s, "file.options", json!({"searchDeletedItems": true}));
+    assert_eq!(found(s, "report", "everywhere"), ["report deleted", "report deleted by bob", "report deleted long ago", "report kept"]);
+}
+
+/// #2848: settings saved before the option was there read as searching Deleted Items.
+#[test]
+fn settings_from_before_search_deleted_items() {
+    let older: crate::Prefs = serde_json::from_value(json!({"markReadOnOpen": true})).unwrap();
+    assert!(older.search_deleted_items);
+    let off: crate::Prefs = serde_json::from_value(json!({"searchDeletedItems": false})).unwrap();
+    assert!(!off.search_deleted_items);
 }

@@ -1250,6 +1250,15 @@ fn options(app: &mut MailApp, ui: &mut Ui, t: &Tokens) {
             .response
             .on_hover_text(tl!("After Send, a message waits in the Outbox for this long and shows Undo. Off sends it with the next Send/Receive."));
     });
+    // What Current Mailbox and All Mailboxes look in (#2848).
+    let mut deleted = prefs.search_deleted_items;
+    if ui
+        .checkbox(&mut deleted, tl!("Include Deleted Items when searching the current mailbox or all mailboxes"))
+        .on_hover_text(tl!("Junk E-mail is left out of those searches either way. A search of Deleted Items itself always looks there."))
+        .changed()
+    {
+        set(app, json!({"searchDeletedItems": deleted}));
+    }
     // (Whose Favorites the folder pane shows, for an account that signs in with Microsoft.)
     crate::favorites_sync::options(app, ui, t);
     section(ui, tl!("Spelling"), t);

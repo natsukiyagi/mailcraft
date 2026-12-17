@@ -292,8 +292,9 @@ pub fn rows(s: &Session) -> Vec<Row> {
 /// Which messages the list looks at: those of the folder in view; for a search of its
 /// subfolders, those of the folder and every folder under it; for a search of the mailbox in
 /// view, those of every folder of its account; for a search of every mailbox, every message. A
-/// search of the mailbox or of every mailbox leaves out Deleted Items, Junk E-mail and their
-/// subfolders (#493).
+/// search of the mailbox or of every mailbox leaves out Junk E-mail and its subfolders, and
+/// Deleted Items and its subfolders too when the owner turned off searching them (#493, #2848:
+/// [`Prefs::search_deleted_items`](crate::Prefs::search_deleted_items)).
 pub fn in_view(s: &Session) -> impl Fn(&Message) -> bool + '_ {
     let (everywhere, folders) = view_folders(s);
     move |m: &Message| folders.contains(&m.folder) != everywhere
@@ -305,11 +306,13 @@ fn view_folders(s: &Session) -> (bool, HashSet<Id>) {
     let mb = &s.mailbox;
     let folder = s.view.folder;
     let scope = if Query::parse(&s.view.search).is_empty() { Scope::Folder } else { s.view.scope };
-    // Deleted and junk mail stays out of a search of a whole mailbox (`account`) or of all.
+    // Junk mail stays out of a search of a whole mailbox (`account`) or of all, and deleted mail
+    // too unless the owner searches it (#2848).
+    let with_deleted = s.prefs.search_deleted_items;
     let hidden = |account: Option<Id>| -> HashSet<Id> {
         mb.folders
             .iter()
-            .filter(|f| account.is_none_or(|a| f.account == a) && matches!(f.kind, FolderKind::Deleted | FolderKind::Junk))
+            .filter(|f| account.is_none_or(|a| f.account == a) && left_out_of_whole_mailbox(f.kind, with_deleted))
             .flat_map(|f| mb.subtree(f.id))
             .collect()
     };
@@ -333,6 +336,17 @@ fn view_folders(s: &Session) -> (bool, HashSet<Id>) {
         Scope::Everywhere => (true, hidden(None)),
     };
     (everywhere, folders)
+}
+
+/// Whether a folder of this kind (and what is under it) is left out of a search of a whole
+/// mailbox or of every mailbox: Junk E-mail always, Deleted Items unless `with_deleted`
+/// ([`Prefs::search_deleted_items`](crate::Prefs::search_deleted_items), #2848).
+pub(crate) fn left_out_of_whole_mailbox(kind: FolderKind, with_deleted: bool) -> bool {
+    match kind {
+        FolderKind::Junk => true,
+        FolderKind::Deleted => !with_deleted,
+        _ => false,
+    }
 }
 
 /// The messages the list looks at ([`in_view`]): those of the folders looked in, from the

@@ -636,7 +636,9 @@ fn a_search_of_all_mailboxes_takes_in_a_shared_mailbox_and_one_of_its_folder_sta
         out.sort_unstable();
         out
     };
-    // All Mailboxes: both Inboxes, the same server ids two messages each; no Deleted Items.
+    // All Mailboxes: both Inboxes, the same server ids two messages each; no Deleted Items, when
+    // the owner leaves it out (#2848).
+    s.run("file.options", &json!({"searchDeletedItems": false})).unwrap();
     let all = found(&mut s, "quarterly", "everywhere");
     assert_eq!(account_of(&s, &all), [owner, owner, shared, shared]);
     assert!(all.iter().filter_map(|id| s.mailbox.message(*id)).all(|m| m.folder == mine || m.folder == theirs));
@@ -665,7 +667,9 @@ fn unread_is_counted_for_each_mailbox_and_never_added_to_its_owners() {
     assert!(entry(owner).get("sharedOf").is_none());
     let inbox = |a: &serde_json::Value| a["folders"].as_array().unwrap().iter().find(|f| f["kind"] == "inbox").unwrap()["unread"].clone();
     assert_eq!((inbox(&entry(owner)), inbox(&entry(shared))), (json!(1), json!(2)));
-    // A conversation is its mailbox's: the same subject in both is two rows, each its own count.
+    // A conversation is its mailbox's: the same subject in both is two rows, each its own count
+    // (Deleted Items left out of the search, #2848).
+    s.run("file.options", &json!({"searchDeletedItems": false})).unwrap();
     s.run("view.conversations", &json!({"value": true})).unwrap();
     s.run("view.search", &json!({"query": "quarterly", "scope": "everywhere"})).unwrap();
     let rows = s.rows();
@@ -725,7 +729,8 @@ fn a_shared_mailboxs_favourite_and_its_link_to_its_owner_survive_a_save_and_a_re
     let mut opened = Session::at(crate::store::open(&path).unwrap().mailbox, 0, 0);
     assert_eq!(opened.mailbox.owner_of(shared).map(|o| o.id), Some(owner));
     assert!(crate::cmd::folder::favorites(&opened).contains(&theirs));
-    assert_eq!(found(&mut opened, "quarterly", "everywhere").len(), 4);
+    // Each mailbox's Inbox and Deleted Items (#2848).
+    assert_eq!(found(&mut opened, "quarterly", "everywhere").len(), 6);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

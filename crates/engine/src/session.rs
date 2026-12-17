@@ -204,10 +204,11 @@ pub enum Scope {
     Folder,
     /// The folder in view and every folder under it (#493).
     Subfolders,
-    /// Every folder of the account in view, except Deleted Items, Junk and their subfolders; a
+    /// Every folder of the account in view, except Junk and its subfolders, and Deleted Items and
+    /// its subfolders when the owner leaves it out ([`Prefs::search_deleted_items`], #2848); a
     /// shared mailbox is an account of its own (#493).
     Mailbox,
-    /// Every folder of every account, except Deleted Items and Junk.
+    /// Every folder of every account, except Junk, and Deleted Items when the owner leaves it out.
     Everywhere,
 }
 
@@ -1177,6 +1178,13 @@ pub struct Prefs {
     /// through [`Prefs::undo_send`], which keeps it to what the choice offers.
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub undo_send_secs: u8,
+    /// A search of the mailbox in view or of every mailbox finds mail in Deleted Items and the
+    /// folders under it too (`file.options` `searchDeletedItems`, #2848), as a search of all
+    /// folders does in Outlook on the web: mail deleted and not yet emptied away is still found.
+    /// Off, those searches leave Deleted Items out, as Outlook's own option leaves it by default.
+    /// Junk E-mail stays out either way. On unless the owner turns it off; a settings file from
+    /// before reads as on.
+    pub search_deleted_items: bool,
 }
 
 /// The longest wait File › Options takes before a message in the reading pane is marked read, in
@@ -1225,6 +1233,7 @@ impl Default for Prefs {
             collapsed_groups: BTreeMap::new(),
             older_by_month: false,
             undo_send_secs: 0,
+            search_deleted_items: true,
         }
     }
 }
@@ -2803,7 +2812,7 @@ impl Session {
             folded = folded.saturating_add(1);
         }
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}:{:x}|{:?}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}:{:x}|{:?}|{}",
             self.rev,
             self.today().to_days(),
             // `received:"last week"` is other days for another first day of the week, and
@@ -2813,6 +2822,8 @@ impl Session {
             self.words_finished(),
             self.prefs.show_groups,
             self.prefs.older_by_month,
+            // What a search of a whole mailbox looks in (#2848).
+            self.prefs.search_deleted_items,
             folded,
             collapsed.finish(),
             // (Not saved with the rest of the view, so not in its text.)
