@@ -994,9 +994,12 @@ fn listed(plan: &[(&Mailbox, FolderKind)], others: &Others, gmail: bool) -> Vec<
         // The path above is the server's own, spaces and all: it is what a folder made to hold
         // this one is called on the server.
         let (path, leaf) = mailbox.delimiter.and_then(|d| mailbox.name.rsplit_once(d)).unwrap_or(("", name));
-        let above = path.trim();
         // A special-use mailbox can be shown as Custom when another mailbox already has its job.
         let theirs = others.has(mailbox);
+        // Directly under the level the server keeps the account's own folders under (`INBOX.Sent`
+        // with a personal namespace of `INBOX.`): at the top, as the server means it (#2268).
+        let path = if !theirs && others.at_own_top(path, mailbox.delimiter) { "" } else { path };
+        let above = path.trim();
         let keep_hierarchy = theirs || (gmail && *kind == FolderKind::Custom && kinds::kind_from_flags(mailbox).is_none());
         // The folder it lies in, when that is one of those read too (the Inbox under any
         // spelling: the first so spelt comes no later than one named exactly as `above`).
@@ -1161,12 +1164,12 @@ fn exchange<'a>(run: &mut Run<'a>, sent: &[Message], host: Host) -> Option<Imap<
     let (others, personal) = match imap.namespaces() {
         Ok(namespaces) => {
             run.out.namespaces = namespaces_said(&namespaces);
-            (Others::of(&namespaces), namespaces.personal.into_iter().next())
+            (Others::of(&namespaces).guessing_own_level(&mailboxes), namespaces.personal.into_iter().next())
         }
         // As a server without NAMESPACE: every folder listed is taken for the account's own.
         Err(ProtoError::Rejected(_)) => {
             log::debug!("NAMESPACE refused: without the server's namespaces, every folder listed is taken as the account's own, as before");
-            (Others::default(), None)
+            (Others::default().guessing_own_level(&mailboxes), None)
         }
         Err(e) => {
             let alive = run.failed(said!("Couldn't ask the server which folders are other people's"), &e.into());
@@ -2713,6 +2716,10 @@ mod bad_message_tests;
 #[cfg(test)]
 #[path = "sync_inbox_first_tests.rs"]
 mod inbox_first_tests;
+
+#[cfg(test)]
+#[path = "sync_personal_prefix_tests.rs"]
+mod personal_prefix_tests;
 
 #[cfg(test)]
 #[path = "sync_shared_namespace_tests.rs"]

@@ -16,6 +16,13 @@ use mailcraft_proto::imap::{Mailbox, Namespaces};
 pub(crate) struct Others {
     /// Each namespace's prefix as the server spells it, with its hierarchy delimiter.
     prefixes: Vec<(String, Option<char>)>,
+    /// The level the account's own mailboxes all lie under, with the delimiter below it: `INBOX`
+    /// and `.` on a server whose personal namespace is `INBOX.` (Courier, Cyrus, cPanel, #2268).
+    /// A mailbox directly under it is shown at the top, as the server means it to be.
+    own_level: Option<(String, char)>,
+    /// The server named a personal namespace: its word on where the account's folders are is
+    /// final, and nothing is guessed ([`Others::guessing_own_level`]).
+    personal_said: bool,
 }
 
 impl Others {
@@ -30,7 +37,50 @@ impl Others {
             .filter(|ns| !ns.prefix.is_empty() && !namespaces.personal.iter().any(|own| own.prefix == ns.prefix))
             .map(|ns| (ns.prefix.clone(), ns.delimiter))
             .collect();
-        Others { prefixes }
+        // The first personal namespace is the one new folders are made in (RFC 2342, 5): its
+        // prefix, less the delimiter it ends with, is the level the account's folders lie under.
+        let own_level = namespaces.personal.first().and_then(|ns| {
+            let delimiter = ns.delimiter?;
+            let level = ns.prefix.strip_suffix(delimiter).unwrap_or(&ns.prefix);
+            (!level.is_empty() && level.len() <= MAX_LEVEL_LEN && level.is_ascii() && !level.contains('&')).then(|| (level.to_string(), delimiter))
+        });
+        Others { prefixes, own_level, personal_said: !namespaces.personal.is_empty() }
+    }
+
+    /// For a server that names no personal namespace (no NAMESPACE, or an answer without one):
+    /// the account's folders are taken to lie under `INBOX` as at the top when every mailbox but
+    /// the Inbox is under it, with one delimiter, and among them is one for a standard job (by
+    /// its flag or its well-known name, `INBOX.Sent`). An account whose owner keeps their own
+    /// folders under the Inbox still has its Sent, Drafts or Trash beside the Inbox; one with
+    /// nothing but the Inbox and its own folders keeps them there.
+    pub(crate) fn guessing_own_level(mut self, mailboxes: &[Mailbox]) -> Others {
+        if self.personal_said || self.own_level.is_some() {
+            return self;
+        }
+        let mut delimiter = None;
+        let mut standard = false;
+        for mailbox in mailboxes.iter().filter(|m| !is_inbox(m)) {
+            let Some(d) = mailbox.delimiter.filter(|d| delimiter.is_none_or(|seen| seen == *d)) else { return self };
+            let under = mailbox.name.split_once(d).is_some_and(|(first, rest)| first.eq_ignore_ascii_case("INBOX") && !rest.is_empty());
+            if !under || self.has(mailbox) {
+                return self;
+            }
+            delimiter = Some(d);
+            standard |= selectable(mailbox) && (kind_from_flags(mailbox).is_some() || kind_from_name(mailbox).is_some());
+        }
+        if let Some(d) = delimiter.filter(|_| standard) {
+            self.own_level = Some(("INBOX".to_string(), d));
+        }
+        self
+    }
+
+    /// Whether a mailbox whose name has `path` above its last part (the server's spelling, with
+    /// `delimiter` between the parts) lies directly under the level the account's own folders
+    /// are kept under ([`Others::own_level`]): it is shown at the top. `INBOX` in any case.
+    pub(crate) fn at_own_top(&self, path: &str, delimiter: Option<char>) -> bool {
+        self.own_level.as_ref().is_some_and(|(level, d)| {
+            delimiter == Some(*d) && if level.eq_ignore_ascii_case("INBOX") { path.eq_ignore_ascii_case(level) } else { path == level }
+        })
     }
 
     /// Whether `mailbox` is in another's namespace, or is the top of one (`shared` for `shared/`).
@@ -40,6 +90,9 @@ impl Others {
         !is_inbox(mailbox) && self.prefixes.iter().any(|(prefix, delimiter)| within(raw, prefix, *delimiter))
     }
 }
+
+/// Longest personal namespace prefix taken as the level the account's folders lie under.
+const MAX_LEVEL_LEN: usize = 255;
 
 /// Whether the mailbox named `raw` is in the namespace of `prefix`, or is its top
 /// ([`mailcraft_model::sync::in_namespace`]). A flat namespace (NIL delimiter) takes in every

@@ -240,7 +240,9 @@ fn others_folders_are_a_subtree_with_dots_too() {
     assert_whole(&result.listed, '.');
     let tree = tree(&result.listed);
     use FolderKind::*;
-    assert!(tree.contains(&("INBOX.Sent", "INBOX", "Sent", Sent)), "{tree:?}");
+    // The account's own folders are at the top, as the server's `INBOX.` means (#2268).
+    assert!(tree.contains(&("INBOX.Sent", "", "Sent", Sent)), "{tree:?}");
+    assert!(tree.contains(&("INBOX.Archiv", "", "Archiv", Custom)), "{tree:?}");
     assert!(tree.contains(&("shared", "", "shared", Custom)), "{tree:?}");
     assert!(tree.contains(&("shared.alice", "shared", "alice", Custom)), "{tree:?}");
     assert!(tree.contains(&("shared.alice.INBOX", "shared.alice", "INBOX", Custom)), "{tree:?}");

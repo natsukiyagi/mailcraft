@@ -2036,6 +2036,19 @@ fn leaf_name(remote: &str) -> String {
     clean_name(leaf).unwrap_or_else(|| "Folder".into())
 }
 
+/// Whether the server's mailbox `remote` is one level below its Inbox (`INBOX.Sent`,
+/// `inbox/Projects`): `INBOX` in any case, then a delimiter, then a name with no delimiter in it.
+fn directly_under_inbox(remote: &str) -> bool {
+    let Some(rest) = remote.get(..5).filter(|head| head.eq_ignore_ascii_case("INBOX")).and_then(|_| remote.get(5..)) else {
+        return false;
+    };
+    let mut chars = rest.chars();
+    chars.next().is_some_and(|d| !d.is_alphanumeric() && !d.is_whitespace()) && {
+        let leaf = chars.as_str();
+        leaf.chars().any(|c| !c.is_whitespace()) && !leaf.contains(['.', '/'])
+    }
+}
+
 /// What a folder was called by the versions that took the last part after any dot or slash,
 /// which cut `ada@example.org` down to `org`: a folder still called that was never renamed by
 /// its owner, and takes the name the server's list gives it.
@@ -3731,6 +3744,18 @@ fn adopt_listed(mb: &mut Mailbox, account: Id, on_server: &mut OnServer, listed:
                         }
                         taken.insert(local_name.to_lowercase());
                     }
+                } else if f.parent.is_empty()
+                    && local_parent.is_some()
+                    && local_parent == on_server.by_remote.get("INBOX").copied()
+                    && directly_under_inbox(&f.remote)
+                    && mb.move_folder(id, None).is_ok()
+                {
+                    // One an earlier version put under the Inbox, where the server keeps all the
+                    // account's own folders (`INBOX.Projects` with a personal namespace of
+                    // `INBOX.`, #2268): at the top, where the list now has it, when its name is
+                    // free there.
+                    local_parent = None;
+                    names.entry(None).or_default().insert(local_name.to_lowercase());
                 }
                 // A flat folder keeps the path for context. A nested one has that context in
                 // the pane, even when the parent is local only and the server never lists it.
@@ -3738,8 +3763,10 @@ fn adopt_listed(mb: &mut Mailbox, account: Id, on_server: &mut OnServer, listed:
                 let listed_as = if flat { label.clone() } else { clean_name(&f.name) };
                 // Only a name this program gave it is put right: the path label, numbered when
                 // it was taken (`Other.Acme (2)`), or what an earlier version cut it to.
+                // A folder at the top still under the path it was given (`INBOX › Drafts`) when
+                // the list had it under a level it now shows at the top (#2268) is one too.
                 let given = local_name == cut_name(&f.remote)
-                    || (local_parent.is_some() && !f.parent.is_empty() && label.as_deref().is_some_and(|label| is_numbered(&local_name, label)));
+                    || ((local_parent.is_some() || f.parent.is_empty()) && label.as_deref().is_some_and(|label| is_numbered(&local_name, label)));
                 if let Some(base) = listed_as.filter(|name| !name.contains('/'))
                     && local_name != base
                     && given
