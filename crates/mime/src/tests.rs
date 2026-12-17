@@ -859,3 +859,42 @@ fn qp_line_start_after_a_soft_break_is_encoded() {
         assert_eq!(back.as_bytes(), text);
     }
 }
+
+/// #2862: a body that is one line of 100 000 characters (as HTML from a Microsoft 365 server
+/// often is) and long headers are written in lines of at most 998 octets, and the mbox reads
+/// back as it was written.
+#[test]
+fn an_mbox_with_very_long_lines_reads_back_within_the_line_limit() {
+    let cell = r#"<td class="x" style="font-family:Segoe UI,sans-serif;font-size:14px;color:#222222;padding:0 0 0 8px">é cell</td>"#;
+    let mut html = String::from("<html><body><table><tr>");
+    while html.len() < 100_000 {
+        html.push_str(cell);
+    }
+    html.push_str("</tr></table></body></html>");
+    let mut m = base();
+    m.subject = "a long subject ".repeat(120).trim_end().to_string();
+    m.to = (0..60).map(|i| a(&format!("Person Number {i}"), &format!("person{i}@example.org"))).collect();
+    m.references = (0..40).map(|i| format!("reference-{i}-{}@example.org", "r".repeat(30))).collect();
+    m.body = Body { text: String::new(), html: Some(html.clone()) };
+    let other = Message { subject: "plain".into(), body: Body { text: "x".repeat(5000), html: None }, ..base() };
+    let opts = WriteOptions::default();
+    let mbox = write_mbox(&[&m, &other], &opts);
+    let longest = mbox.split(|&b| b == b'\n').map(<[u8]>::len).max().unwrap_or(0);
+    assert!(longest <= 999, "a line of {longest} octets");
+    let back: Vec<Message> = parse_mbox(&mbox).into_iter().map(unread).collect();
+    assert_eq!(back, [expected(&m, &opts), expected(&other, &opts)]);
+    assert_eq!(back[0].body.html.as_deref(), Some(html.as_str()));
+}
+
+/// #2862: an mbox another program wrote with lines far over 998 octets (a 2 MB body line, a
+/// 100 000-character header) is still read, whole.
+#[test]
+fn an_mbox_from_elsewhere_with_overlong_lines_is_read() {
+    let body = "y".repeat(2 << 20);
+    let subject = "s".repeat(100_000);
+    let mbox = format!("From a@example.org Tue Jul  1 08:52:37 2003\r\nSubject: {subject}\r\nContent-Type: text/plain\r\n\r\n{body}\r\n");
+    let back = parse_mbox(mbox.as_bytes());
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].subject, subject);
+    assert_eq!(back[0].body.text.trim_end(), body);
+}

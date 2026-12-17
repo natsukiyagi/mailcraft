@@ -17,8 +17,18 @@ use std::time::{Duration, Instant};
 use mailcraft_ui_egui::ControlRequest;
 use serde_json::{Value, json};
 
-/// Longer request lines are refused (and the connection closed).
+/// Longer request lines are refused (and the connection closed) until the connection is
+/// authorised: what a program without the key can make the app hold.
 const MAX_LINE: usize = 1 << 20;
+
+/// The longest request line once a request on the connection carried the key: room for a file
+/// handed over as base64 `data` (`file.import` of an mbox through `mailcraft-cli mcp --connect`,
+/// which reads at most 64 MiB from its `--files` folder: 86 MiB as base64), and a bound all the
+/// same (#2862).
+const MAX_AUTHORISED_LINE: usize = 96 << 20;
+
+/// What is said about a line over the limit.
+const TOO_LONG: &str = "line too long";
 
 /// A connection that sends no authorised request in this time is closed.
 const FIRST_REQUEST: Duration = Duration::from_secs(30);
@@ -147,14 +157,15 @@ impl Timed {
 /// The next line (trimmed), `None` at the end of the stream or after a read error. A line the
 /// stream ends in the middle of is never run: the client couldn't finish writing it, and may send
 /// it again on a new connection (`mailcraft-mcp`'s bridge does).
-fn read_line(r: &mut BufReader<Timed>) -> Option<Result<String, &'static str>> {
+/// A line is read up to `max` bytes, its newline included.
+fn read_line(r: &mut BufReader<Timed>, max: usize) -> Option<Result<String, &'static str>> {
     let mut buf = Vec::new();
-    let n = r.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf).ok()?;
+    let n = r.by_ref().take((max as u64).saturating_add(1)).read_until(b'\n', &mut buf).ok()?;
     if n == 0 {
         return None;
     }
-    if buf.len() > MAX_LINE {
-        return Some(Err("line too long"));
+    if buf.len() > max {
+        return Some(Err(TOO_LONG));
     }
     if buf.last() != Some(&b'\n') {
         return None;
@@ -191,12 +202,21 @@ fn serve(stream: TcpStream, tx: Sender<ControlRequest>, ctx: egui::Context, key:
     let mut authorised = false;
     // The key an `auth` request gave this connection.
     let mut conn_key: Option<String> = None;
-    while let Some(line) = read_line(&mut reader) {
+    while let Some(line) = read_line(&mut reader, if authorised { MAX_AUTHORISED_LINE } else { MAX_LINE }) {
         let line = match line {
             Ok(l) => l,
             Err(e) => {
-                let _ = writeln!(out, "{}", json!({"ok": false, "error": e}));
-                if e == "line too long" {
+                let error = if e == TOO_LONG {
+                    format!(
+                        "{TOO_LONG}: a request is at most {} MiB, {} MiB once a request on the connection carried the key",
+                        MAX_LINE >> 20,
+                        MAX_AUTHORISED_LINE >> 20
+                    )
+                } else {
+                    e.to_string()
+                };
+                let _ = writeln!(out, "{}", json!({"ok": false, "error": error}));
+                if e == TOO_LONG {
                     discard_rest_of_line(&mut reader);
                 }
                 break;
@@ -459,7 +479,32 @@ mod tests {
         let (port, rx) = boot();
         let mut c = Conn::open(port);
         let big = format!(r#"{{"id":1,"key":"{KEY}","method":"mailbox.inspect","pad":"{}"}}"#, "x".repeat(MAX_LINE));
-        assert_eq!(c.call(&big)["error"], "line too long");
+        let e = c.call(&big)["error"].as_str().unwrap_or("").to_string();
+        assert!(e.starts_with("line too long") && e.contains("1 MiB") && e.contains("96 MiB"), "{e}");
+        assert!(c.closed());
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// #2862: once a request carried the key, a request may carry a file of several MB as
+    /// base64 `data` (an mbox `file.import` through the MCP bridge), up to its own bound.
+    #[test]
+    fn an_authorised_connection_takes_a_long_line_within_its_bound() {
+        let (port, rx) = boot();
+        let mut c = Conn::open(port);
+        let auth = format!(r#"{{"id":1,"method":"auth","params":{{"key":"{KEY}"}}}}"#);
+        assert_eq!(c.call(&auth)["ok"], true);
+        let data = "QUJD".repeat(5 << 20 >> 2);
+        let big = format!(
+            r#"{{"id":2,"key":"{KEY}","method":"engine.execute","params":{{"command":"file.import","params":{{"name":"a.mbox","data":"{data}"}}}}}}"#
+        );
+        assert!(big.len() > MAX_LINE);
+        c.send(&big);
+        let req = answer(&rx);
+        assert_eq!(req.params["params"]["data"].as_str().map(str::len), Some(data.len()));
+        assert_eq!(c.recv()["ok"], true);
+        // Over the bound for an authorised connection: refused and closed all the same.
+        let huge = format!(r#"{{"id":3,"key":"{KEY}","method":"mailbox.inspect","pad":"{}"}}"#, "x".repeat(MAX_AUTHORISED_LINE));
+        assert!(c.call(&huge)["error"].as_str().unwrap_or("").starts_with("line too long"));
         assert!(c.closed());
         assert!(rx.try_recv().is_err());
     }

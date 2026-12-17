@@ -239,3 +239,25 @@ fn read_line_within(line: &str) -> Option<usize> {
     let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     read_reply(&mut BufReader::new(stream), MAX_LINE).ok().map(|r| r.len())
 }
+
+/// #2862: a request over the 1 MiB the app reads before a connection is authorised (an mbox
+/// handed over as base64 `data` for `file.import`) is preceded by `auth` with the key, so the app
+/// reads it in full; a short one is sent as it was, and one over the app's bound is not sent.
+#[test]
+fn a_long_request_authorises_the_connection_first() {
+    let (port, seen) =
+        fake_app(|req| Some(if req["method"] == "auth.challenge" { (prove(req, "k1"), false) } else { (json!({"ok": true, "result": 1}), false) }));
+    let mut r = Remote::connect_with(&format!("127.0.0.1:{port}"), fixed_key("k1")).unwrap();
+    r.call("engine.execute", json!({"command": "mail.flag"})).unwrap();
+    assert_eq!(seen.recv_timeout(WAIT).unwrap()["method"], "engine.execute");
+    let data = "QUJD".repeat(3 << 20 >> 2);
+    r.call("engine.execute", json!({"command": "file.import", "params": {"name": "a.mbox", "data": data}})).unwrap();
+    let auth = seen.recv_timeout(WAIT).unwrap();
+    assert_eq!((auth["method"].as_str(), auth["params"]["key"].as_str()), (Some("auth"), Some("k1")));
+    let req = seen.recv_timeout(WAIT).unwrap();
+    assert_eq!(req["params"]["params"]["data"].as_str().map(str::len), Some(data.len()));
+    // Over the app's bound: refused here, with the sizes, and nothing sent.
+    let e = r.call("engine.execute", json!({"command": "file.import", "params": {"data": "x".repeat(MAX_REQUEST)}})).unwrap_err();
+    assert!(e.contains("96 MiB"), "{e}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}

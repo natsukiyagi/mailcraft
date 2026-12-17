@@ -49,8 +49,11 @@ cat ~/.config/mailcraft/control-key.local-7991   # Linux, port 7991
   connection. Owner scripts that send `key` themselves are unchanged.
 - The key is checked on every request. A missing or wrong key gets
   `{"ok": false, "error": "unauthorized"}`, and the app closes the connection.
-- A line over 1 MiB gets `{"ok": false, "error": "line too long"}`, and the app closes the
-  connection.
+- A line over 1 MiB gets `{"ok": false, "error": "line too long: …"}` (the message names both
+  limits), and the app closes the connection. Once a request on the connection carried the key
+  (an `auth`, or any authorised request), a line may be up to 96 MiB, room for a file handed over
+  as base64 `data`; `mailcraft-cli mcp --connect` sends `auth` first before a request over 1 MiB
+  (a `file.import` of an mbox from its `--files` folder).
 - A connection that sends no authorised request within 30 s of being accepted is closed. That is
   one limit: blank lines and bad JSON do not extend it. After an authorised request the
   connection may stay idle.

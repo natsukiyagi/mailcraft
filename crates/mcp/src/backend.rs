@@ -30,6 +30,10 @@ const MAX_LINE: usize = 1 << 20;
 /// source), and a bound all the same.
 const MAX_REPLY: usize = 256 << 20;
 
+/// The longest request line the app reads once a request on the connection carried the key (its
+/// `MAX_AUTHORISED_LINE`): a file read from `--files` (at most 64 MiB) as base64 `data` fits.
+const MAX_REQUEST: usize = 96 << 20;
+
 /// Looks up the control key for an address (`HOST:PORT`).
 type KeyFinder = Box<dyn Fn(&str) -> Result<String, String> + Send>;
 
@@ -240,6 +244,31 @@ impl Remote {
         Err(Auth::Refused(self.not_proved()))
     }
 
+    /// Before a line longer than the app reads from a connection no request has authorised yet
+    /// (1 MiB: a file handed over as base64 `data`, #2862), authorise the connection with `auth`,
+    /// so the app reads it up to [`MAX_REQUEST`]. Any failure here means the long line was not
+    /// sent, so it may be sent again on a new connection.
+    fn authorise_for(&mut self, line: &str) -> Result<(), Trip> {
+        if line.len() < MAX_LINE || !self.send_key || !self.verified {
+            return Ok(());
+        }
+        let not_sent = |why: &str| Trip::NotSent(std::io::Error::other(why.to_string()));
+        let Some(key) = &self.key else { return Err(not_sent("the control key was not read")) };
+        let auth = json!({"id": 0, "method": "auth", "params": {"key": key}}).to_string();
+        let reply = match self.roundtrip(&auth, MAX_LINE) {
+            Ok(reply) => reply,
+            Err(Trip::NotSent(e) | Trip::Lost(e)) => return Err(Trip::NotSent(e)),
+            Err(Trip::TooLong) => return Err(not_sent("the answer to `auth` was too long")),
+        };
+        let v: Value = serde_json::from_str(reply.trim()).unwrap_or(Value::Null);
+        if v.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(())
+        } else {
+            self.conn = None;
+            Err(not_sent("the app did not authorise the connection"))
+        }
+    }
+
     fn not_proved(&self) -> String {
         format!(
             "the program at {} did not prove it is the MailCraft app that wrote the control key, so neither the key nor any request was sent to it (an older MailCraft that cannot answer the challenge, or another program on that port)",
@@ -304,8 +333,16 @@ impl Remote {
             let result = match tried {
                 Ok(()) => {
                     let line = self.request_line(id, method, params)?;
+                    // The newline counts.
+                    if line.len() >= MAX_REQUEST {
+                        return Err(format!(
+                            "the request is {} MiB, and the MailCraft app takes at most {} MiB in one request",
+                            line.len() >> 20,
+                            MAX_REQUEST >> 20
+                        ));
+                    }
                     let max = if self.verified { MAX_REPLY } else { MAX_LINE };
-                    self.roundtrip(&line, max)
+                    self.authorise_for(&line).and_then(|()| self.roundtrip(&line, max))
                 }
                 Err(e) => Err(Trip::NotSent(e)),
             };
