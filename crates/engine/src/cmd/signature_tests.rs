@@ -914,3 +914,118 @@ fn a_signature_an_earlier_version_named_is_found_by_that_name() {
     assert_eq!(s.mailbox.signature("\u{200b}").map(|x| x.plain()), Some("Again".to_string()));
     assert!(s.run("signature.set", &json!({"name": "\u{200c}", "text": "New"})).is_err());
 }
+
+/// An HTML signature laid out with a style sheet and a table, with a logo written into it (#1652).
+fn designed() -> String {
+    format!(
+        "<html><head><style>.card {{ color:#1f4e79; font-weight:bold }} td.name {{ padding-right:12px }}</style></head><body>\
+         <div class=\"card\">Northwind Studio</div>\
+         <table><tr><td class=\"name\" style=\"border-right:2px solid #1f4e79\"><b>Priya Raman</b></td>\
+         <td style=\"padding-left:12px;color:#555555\">Northwind Studio<br><img src=\"data:image/png;base64,{}\" alt=\"Northwind logo\" width=\"64\"></td></tr></table>\
+         </body></html>",
+        png()
+    )
+}
+
+/// What a message with [`designed`] holds of it: the sheet's look written into the elements it
+/// styles (and onto nothing else), the table with its cells' looks, and the logo as an inline part
+/// the HTML shows by its Content-ID.
+fn assert_designed(m: &mailcraft_model::Message) {
+    let html = m.body.html.as_deref().unwrap();
+    for kept in [
+        "<div class=\"card\" style=\"color:#1f4e79;font-weight:bold\">Northwind Studio</div>",
+        "<td class=\"name\" style=\"padding-right:12px;border-right:2px solid #1f4e79\"><b>Priya Raman</b></td>",
+        "<td style=\"padding-left:12px;color:#555555\">",
+        "<table>",
+    ] {
+        assert!(html.contains(kept), "{kept} missing from {html}");
+    }
+    assert!(!html.contains("<style") && !html.contains(".card") && !html.contains("data:"), "{html}");
+    assert!(html.contains("<div>Hello</div>"), "the owner's text is not restyled: {html}");
+    assert_eq!(m.attachments.len(), 1, "{:?}", m.attachments);
+    let logo = &m.attachments[0];
+    assert!(logo.inline && logo.mime == "image/png" && logo.data.as_slice() == b"\x89PNG\r\n\x1a\nIHDR....");
+    assert!(html.contains(&format!("src=\"cid:{}\"", logo.content_id)), "{html}");
+    assert!(html.contains("alt=\"Northwind logo\"") && html.contains("width=\"64\""), "{html}");
+}
+
+/// The look an HTML signature's style sheet gives it, its table and its logo stay in the draft,
+/// in the draft opened again (still the signature, not paragraphs of the owner's text), saved
+/// again, and in what is sent, the logo a related `cid:` part (#1652).
+#[test]
+fn an_html_signatures_style_sheet_table_and_picture_stay_through_drafts_and_sending() {
+    let mut s = session();
+    run(&mut s, "signature.html", json!({"name": "Standard", "html": designed()}));
+    run(&mut s, "mail.new", json!({"to": "maya@lumen.example", "body": "Hello"}));
+    run(&mut s, "compose.formatHtml", json!({}));
+    run(&mut s, "compose.saveDraft", json!({}));
+    let draft = s.compose.as_ref().unwrap().draft.unwrap();
+    assert_designed(s.mailbox.message(draft).unwrap());
+    for _ in 0..2 {
+        run(&mut s, "compose.close", json!({}));
+        run(&mut s, "mail.editDraft", json!({"id": draft}));
+        let c = s.compose.as_ref().unwrap();
+        assert!(c.signature.as_ref().is_some_and(|sig| sig.html.is_some()), "the draft came back without its signature");
+        assert!(c.signature_html().is_some(), "the signature came back edited");
+        assert!(c.body.text().paragraphs().iter().any(|p| p.signature));
+        run(&mut s, "compose.saveDraft", json!({}));
+        assert_designed(s.mailbox.message(draft).unwrap());
+    }
+    let id = run(&mut s, "compose.send", json!({}))["id"].as_u64().unwrap();
+    let m = s.mailbox.message(id).unwrap();
+    assert_designed(m);
+    let wire = mailcraft_mime_model::write(m, &mailcraft_mime_model::WriteOptions::default());
+    assert!(String::from_utf8_lossy(&wire).contains("Content-Type: multipart/related;"));
+    let received = mailcraft_mime::parse(&wire);
+    let html = received.body.html.as_deref().unwrap();
+    assert!(html.contains("style=\"color:#1f4e79;font-weight:bold\"") && html.contains("border-right:2px solid #1f4e79"), "{html}");
+    assert_eq!(received.attachments.len(), 1);
+    assert!(received.attachments[0].inline);
+    assert!(html.contains(&format!("src=\"cid:{}\"", received.attachments[0].content_id)), "{html}");
+}
+
+/// An HTML signature with no picture comes back with a draft opened again too, its table with it,
+/// as the issue's second case had it (#1652).
+#[test]
+fn an_html_signature_without_pictures_comes_back_with_its_draft() {
+    let table = "<table><tr><td style=\"border-right:2px solid #1f4e79;padding-right:12px\"><b>Priya Raman</b></td>\
+                 <td style=\"padding-left:12px;color:#555555\">Northwind Studio</td></tr></table>";
+    let mut s = session();
+    run(&mut s, "signature.html", json!({"name": "Standard", "html": table}));
+    run(&mut s, "mail.new", json!({"to": "maya@lumen.example", "body": "Hello"}));
+    run(&mut s, "compose.formatHtml", json!({}));
+    run(&mut s, "compose.saveDraft", json!({}));
+    let draft = s.compose.as_ref().unwrap().draft.unwrap();
+    run(&mut s, "compose.close", json!({}));
+    run(&mut s, "mail.editDraft", json!({"id": draft}));
+    assert!(s.compose.as_ref().unwrap().signature_html().is_some(), "the draft came back without its signature");
+    run(&mut s, "compose.saveDraft", json!({}));
+    let saved = s.mailbox.message(draft).unwrap().body.html.clone().unwrap();
+    let id = run(&mut s, "compose.send", json!({}))["id"].as_u64().unwrap();
+    for html in [saved, s.mailbox.message(id).unwrap().body.html.clone().unwrap()] {
+        assert!(html.contains("<table>") && html.contains("border-right:2px solid #1f4e79;padding-right:12px"), "{html}");
+        assert!(html.contains("padding-left:12px;color:#555555"), "{html}");
+    }
+}
+
+/// A picture an HTML signature shows from this computer (or from another message) can't go out
+/// with it: the signature is refused with the reason, not saved to lose it in every message
+/// (#1652). One on the web or written into the HTML is taken.
+#[test]
+fn an_html_signature_with_a_picture_from_this_computer_is_refused_with_the_reason() {
+    let mut s = session();
+    run(&mut s, "signature.html", json!({"name": "Standard", "html": "<p>Priya Raman</p>"}));
+    for src in
+        ["logo.png", "file:///home/priya/signature/badge.png", "Signature_files/image001.png", "C:\\Users\\priya\\logo.png", "cid:image001.png@01DA"]
+    {
+        let html = format!("<p>Priya Raman</p><img src=\"{src}\" alt=\"Logo\">");
+        let why = s.run("signature.html", &json!({"name": "Standard", "html": html})).unwrap_err().to_string();
+        assert!(why.contains(src) && why.contains("data:"), "{src}: {why}");
+        assert_eq!(s.mailbox.signature("Standard").unwrap().html(), Some("<p>Priya Raman</p>"));
+    }
+    for src in ["https://logo.example/l.png".to_string(), "//logo.example/l.png".to_string(), format!("data:image/png;base64,{}", png())] {
+        let html = format!("<p>Priya Raman</p><img src=\"{src}\" alt=\"Logo\">");
+        run(&mut s, "signature.html", json!({"name": "Standard", "html": html.clone()}));
+        assert_eq!(s.mailbox.signature("Standard").unwrap().html(), Some(html.as_str()));
+    }
+}

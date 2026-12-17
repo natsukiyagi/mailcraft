@@ -151,6 +151,11 @@ const BLOCKS: [&str; 33] = [
     "table",
 ];
 
+/// Most bytes of style an owner's signature's style sheets write into its elements, all of them
+/// together ([`signature_html`]): a short sheet matching thousands of elements would otherwise make
+/// a signature of a few kilobytes megabytes long. Past it, an element keeps its own `style` alone.
+const MAX_SHEET_WRITTEN: usize = 128 * 1024;
+
 /// Attributes carried on any kept element (`href` and `src` have rules of their own).
 const ATTRIBUTES: [&str; 34] = [
     "align",
@@ -243,11 +248,45 @@ pub fn quotable_with_pictures(html: &str, written: &mut WrittenPicture<'_>, envs
 /// Clean the owner's signature with the same bounds as quoted mail, keeping picture
 /// descriptions for its plain-text stand-in. Only pictures the reader draws are carried.
 /// Supplying `written` carries embedded pictures as parts; `None` cleans existing CID HTML.
+///
+/// Unlike quoted mail, the look its own style sheets give it goes with it (#1652): what their
+/// rules say of each element (only what the reading pane reads of them, the list in
+/// [`crate::style`], and nothing that fetches or runs) is written into that element's `style`,
+/// around its own, in the order of the cascade. The sheets themselves are not carried, so they
+/// can't restyle the rest of the message, or an original quoted below it, in the recipient's
+/// program.
 pub fn signature_html(html: &str, written: Option<&mut WrittenPicture<'_>>) -> String {
     quote(html, written, &[Env::default()], true)
 }
 
-fn quote(html: &str, written: Option<&mut WrittenPicture<'_>>, envs: &[Env], keep_picture_alt: bool) -> String {
+/// The address of the first picture in the owner's HTML signature `html` that can't go out with
+/// it (#1652): one on this computer (`logo.png`, `file:///…`) or anywhere else that is neither
+/// the web nor written into the HTML (`data:`), which [`signature_html`] leaves out. `None` when
+/// every picture it shows can go. Reads at most [`MAX_INPUT_WITH_PICTURES`] bytes, never panics.
+/// (A picture written into it that isn't a PNG, JPEG, GIF or WebP is left out too, as in quoted
+/// mail; this doesn't look inside those.)
+pub fn signature_picture_left_behind(html: &str) -> Option<String> {
+    /// The most of an address said back.
+    const SAID: usize = 200;
+    let mut template = 0usize;
+    for token in Tokenizer::new(truncate(html, MAX_INPUT_WITH_PICTURES)) {
+        match token {
+            Token::Open(tag) if tag.name == "template" && !tag.self_closing => template = template.saturating_add(1),
+            Token::Close(name) if name == "template" => template = template.saturating_sub(1),
+            Token::Open(tag) if tag.name == "img" && template == 0 && !hidden(&tag) => {
+                let Some(src) = tag.attr("src").filter(|src| !src.trim().is_empty()) else { continue };
+                if data::is_data(&src) || picture_url(Some(src.clone())).is_some_and(|url| web(&url)) {
+                    continue;
+                }
+                return Some(truncate(src.trim(), SAID).to_string());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn quote(html: &str, written: Option<&mut WrittenPicture<'_>>, envs: &[Env], signature: bool) -> String {
     let html = truncate(html, MAX_INPUT_WITH_PICTURES);
     // What the reading pane shows, token by token: nothing it leaves out is carried, and it is
     // read as far as the pane reads it.
@@ -266,9 +305,9 @@ fn quote(html: &str, written: Option<&mut WrittenPicture<'_>>, envs: &[Env], kee
     let last = seen.shown.len().checked_sub(1);
     let mut after = seen.after.iter().peekable();
     let mut drawn = seen.drawn.iter().peekable();
-    let mut q = Quoter { written, keep_picture_alt, ..Quoter::default() };
+    let mut q = Quoter { written, keep_picture_alt: signature, inline_sheet: signature, ..Quoter::default() };
     // The message's style sheets are read to see what the sender hid with them; they are not
-    // carried.
+    // carried (an owner's signature has what they say of each element written into it).
     let mut sheet = Sheet::read_in(html, env);
     let mut opened = 0usize;
     for (at, mut token) in Tokenizer::new(html).enumerate() {
@@ -302,6 +341,11 @@ fn quote(html: &str, written: Option<&mut WrittenPicture<'_>>, envs: &[Env], kee
 struct Quoter<'a, 'w> {
     /// The owner's signature retains descriptions for plain text; quoted mail does not.
     keep_picture_alt: bool,
+    /// What the style sheets say of each element is written into its `style`: the owner's
+    /// signature, whose look goes with it.
+    inline_sheet: bool,
+    /// Bytes of style written into elements so far ([`MAX_SHEET_WRITTEN`]).
+    sheet_written: usize,
     /// Where the pictures written into the message go, when they are carried.
     written: Option<&'a mut WrittenPicture<'w>>,
     /// The `<img>` being written was drawn by the reading pane, with the picture written into the
@@ -333,7 +377,7 @@ impl Quoter<'_, '_> {
             if !self.body {
                 // Where the pictures go and the signature's description policy stay.
                 let written = self.written.take();
-                *self = Quoter { body: true, written, keep_picture_alt: self.keep_picture_alt, ..Quoter::default() };
+                *self = Quoter { body: true, written, keep_picture_alt: self.keep_picture_alt, inline_sheet: self.inline_sheet, ..Quoter::default() };
             }
             return;
         }
@@ -430,6 +474,12 @@ impl Quoter<'_, '_> {
         self.out.push('<');
         self.out.push_str(kept);
         let mut seen: Vec<String> = Vec::new();
+        // What the signature's own style sheets give the element, written around its `style`,
+        // while the signature hasn't grown by too much with it.
+        let sheet = tag.sheet.as_deref().filter(|_| self.inline_sheet && self.sheet_written < MAX_SHEET_WRITTEN).map(crate::sheet::Applied::around);
+        if let Some((before, after)) = sheet {
+            self.sheet_written = self.sheet_written.saturating_add(before.len()).saturating_add(after.len());
+        }
         for (attr, value) in tag.attributes() {
             let attr = attr.to_ascii_lowercase();
             // The first of a name counts, as in browsers.
@@ -438,22 +488,36 @@ impl Quoter<'_, '_> {
             }
             seen.push(attr.clone());
             let value = match (&picture, attr.as_str()) {
+                (_, "style") if let Some(around) = sheet => match inlined_style(around, Some(&value)) {
+                    Some(style) => style,
+                    None => continue,
+                },
                 (Some(src), "src") => src.clone(),
                 // A picture in the message is drawn; its description is not shown.
                 (Some(src), "alt") if !self.keep_picture_alt && !web(src) => continue,
                 _ if attribute_kept(kept, &attr, &value) => value,
                 _ => continue,
             };
-            self.out.push(' ');
-            self.out.push_str(&attr);
-            self.out.push_str("=\"");
-            self.out.push_str(&escape(&value));
-            self.out.push('"');
+            self.attribute(&attr, &value);
+        }
+        if let Some(around) = sheet
+            && !seen.iter().any(|a| a == "style")
+            && let Some(style) = inlined_style(around, None)
+        {
+            self.attribute("style", &style);
         }
         self.out.push('>');
         if !void {
             self.open.push(kept);
         }
+    }
+
+    fn attribute(&mut self, attr: &str, value: &str) {
+        self.out.push(' ');
+        self.out.push_str(attr);
+        self.out.push_str("=\"");
+        self.out.push_str(&escape(value));
+        self.out.push('"');
     }
 
     /// A picture's address as it is carried, when it is carried at all: only one the reading pane
@@ -572,6 +636,18 @@ fn picture_src(raw: Option<String>) -> Option<String> {
 
 fn web(url: &str) -> bool {
     ["http:", "https:"].iter().any(|s| url.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)))
+}
+
+/// The `style` an element of the owner's signature goes out with: what its style sheets' rules
+/// give it (`around`, [`crate::sheet::Applied::around`]) and its own `style`, in the order the
+/// reading pane reads the cascade in (the rules, its own plain declarations, the rules'
+/// `!important` ones, its own `!important` ones), so that any program reads what the pane read;
+/// each part left out when it could fetch or run something. `None` when nothing is left.
+fn inlined_style((before, after): (&str, &str), own: Option<&str>) -> Option<String> {
+    let (normal, important) = own.map(|own| crate::sheet::split_important(truncate(own, crate::style::MAX_STYLE))).unwrap_or_default();
+    let parts: Vec<&str> =
+        [before, &normal, after, &important].into_iter().map(|p| p.trim().trim_matches(';')).filter(|p| !p.is_empty() && !risky_style(p)).collect();
+    (!parts.is_empty()).then(|| parts.join(";"))
 }
 
 fn attribute_kept(element: &str, attr: &str, value: &str) -> bool {

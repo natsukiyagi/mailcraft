@@ -299,3 +299,64 @@ fn what_a_style_sheet_hid_is_not_carried() {
     assert!(out.contains("KEPT") && !out.contains("PREHEADER") && !out.contains("MOBILE") && !out.contains("<style"), "{out}");
     assert_eq!(quotable(&out), out);
 }
+
+/// The owner's signature keeps the look its own style sheet gives it, written into each element
+/// it styles (#1652); quoted mail does not, and neither carries the sheet.
+#[test]
+fn a_signature_keeps_what_its_style_sheet_says_written_into_its_elements() {
+    let html = "<html><head><style>.card { color:#1f4e79; font-weight:bold } td.name { padding-right:12px }</style></head>\
+                <body><div class=\"card\">Northwind Studio</div><div>Priya Raman</div>\
+                <table><tr><td class=\"name\" style=\"border-right:2px solid #1f4e79\">Priya</td></tr></table></body></html>";
+    let out = signature_html(html, None);
+    assert!(out.contains("<div class=\"card\" style=\"color:#1f4e79;font-weight:bold\">Northwind Studio</div>"), "{out}");
+    assert!(out.contains("<div>Priya Raman</div>"), "{out}");
+    assert!(out.contains("<td class=\"name\" style=\"padding-right:12px;border-right:2px solid #1f4e79\">"), "{out}");
+    assert!(!out.contains("<style") && !out.contains(".card"), "{out}");
+    // Read again, it is the same: nothing is left for a second reading to add.
+    assert_eq!(signature_html(&out, None), out);
+    let quoted = quotable(html);
+    assert!(!quoted.contains("font-weight") && !quoted.contains("padding-right"), "{quoted}");
+}
+
+/// Written out, the sheet's rules and the element's own `style` keep the cascade's order: a rule
+/// gives way to the element's own declaration, a rule's `!important` doesn't, and the element's
+/// own `!important` beats both, read by a browser (which heeds the marks) or by the reading pane.
+#[test]
+fn a_signature_sheet_written_into_an_element_keeps_the_cascade() {
+    let html = "<style>.a { color:red } .b { color:blue !important } .c { color:blue !important }</style>\
+                <p class=\"a\" style=\"color:green\">A</p><p class=\"b\" style=\"color:green\">B</p>\
+                <p class=\"c\" style=\"color:green !important\">C</p>";
+    let out = signature_html(html, None);
+    let (green, blue) = (Some(crate::Rgb(0, 128, 0)), Some(crate::Rgb(0, 0, 255)));
+    for (class, written, look) in
+        [("a", "color:red;color:green", green), ("b", "color:green;color:blue", blue), ("c", "color:blue;color:green !important", green)]
+    {
+        let style =
+            attributes(&out).windows(2).find(|w| w[0] == ("class".to_string(), class.to_string())).map(|w| w[1].1.clone()).unwrap_or_default();
+        assert_eq!(style, written, "{class}");
+        assert_eq!(crate::style::Css::parse(&style).color, look, "{class}: {style}");
+    }
+}
+
+/// What a signature's sheet says that could fetch or run something is left out, and the rest of
+/// the element's look stays.
+#[test]
+fn a_signature_sheet_never_carries_what_fetches() {
+    let html = "<style>.logo { background:#ffffff url(https://track.example/p.gif); color:#333333 } \
+                .x { color:#111111 } @import url(https://track.example/s.css);</style>\
+                <div class=\"logo\">Lumen</div><div class=\"x\" style=\"background:url(https://track.example/q.gif)\">Studio</div>";
+    let out = signature_html(html, None);
+    assert!(!out.contains("track.example") && !out.contains("url("), "{out}");
+    assert!(out.contains("<div class=\"x\" style=\"color:#111111\">Studio</div>"), "{out}");
+}
+
+/// A short sheet that styles thousands of elements makes the signature only so much longer.
+#[test]
+fn a_signature_sheet_written_into_many_elements_is_bounded() {
+    let rule = format!(".a {{ font-family:{} }}", "Verdana,".repeat(100));
+    let html = format!("<style>{rule}</style>{}", "<b class=\"a\">x</b>".repeat(5_000));
+    let out = signature_html(&html, None);
+    assert!(out.len() < html.len() + MAX_SHEET_WRITTEN + 4_096, "{}", out.len());
+    assert!(out.starts_with("<b class=\"a\" style=\"font-family:Verdana"), "{}", out.get(..200).unwrap_or(""));
+    assert!(out.ends_with("<b class=\"a\">x</b>"));
+}

@@ -2201,9 +2201,9 @@ fn body_and_attachments(c: &Compose, message_id: &str) -> (Body, Vec<Attachment>
         if !replacements.is_empty() {
             html = remap_signature_sources(&html, &replacements);
         }
-        if !pictures.is_empty() {
-            html = format!("{SIGNATURE_START}{html}{SIGNATURE_END}");
-        }
+        // Marked whether or not it has pictures, so that a draft opened again has it back as the
+        // signature it is, its layout and look kept, not as paragraphs of the owner's text (#1652).
+        html = format!("{SIGNATURE_START}{html}{SIGNATURE_END}");
         (html, pictures)
     });
     let body = body_of(c, message_id, signature.as_ref().map(|(html, _)| html.as_str()));

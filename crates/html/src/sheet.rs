@@ -1467,6 +1467,16 @@ pub(crate) struct Applied {
     pub css: Css,
 }
 
+impl Applied {
+    /// The declarations that go before the element's own `style` and those that go after its
+    /// own plain ones (the rules' `!important` ones, written without the mark), as
+    /// `property:value` joined by `;`: written in the order [`css_with`] reads them, they say what
+    /// the cascade says.
+    pub(crate) fn around(&self) -> (&str, &str) {
+        (&self.before, &self.after)
+    }
+}
+
 /// What an element's `style` attribute and its sheet's rules ask for, in the order of the
 /// cascade: the rules, the attribute's declarations, the rules marked `!important`, the
 /// attribute's marked `!important`.
@@ -1483,7 +1493,7 @@ pub(crate) fn css_with(applied: &Applied, inline: Option<&str>) -> Css {
 
 /// The declarations of a `style` attribute that are not marked `!important`, and those that are:
 /// the first [`crate::style::MAX_DECLARATIONS`] of them, counted as [`Css::parse`] counts them.
-fn split_important(style: &str) -> (String, String) {
+pub(crate) fn split_important(style: &str) -> (String, String) {
     let (mut normal, mut important) = (String::new(), String::new());
     for (property, value) in crate::style::declarations(style).take(crate::style::MAX_DECLARATIONS) {
         let to = if crate::style::strip_important(value).1 { &mut important } else { &mut normal };

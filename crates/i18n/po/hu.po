@@ -26456,6 +26456,11 @@ msgid "an Exchange server account's server, address and user name can't be chang
 msgstr "a Exchange szerverfiók szervere, címe és felhasználóneve nem módosítható, ha a levelezés itt van: távolítsa el és adja hozzá a másikat"
 
 #. what a command says
+#: crates/engine/src/cmd/signature.rs
+msgid "an HTML signature can't carry the picture {src}: only a picture on the web, or one written into the HTML (a data: address), goes out with it"
+msgstr ""
+
+#. what a command says
 #: crates/model/src/signature.rs
 #, fuzzy
 msgid "an HTML signature shows pictures from their web address only: remove this signature's pictures first"

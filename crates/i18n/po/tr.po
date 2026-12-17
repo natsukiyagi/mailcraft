@@ -26498,6 +26498,11 @@ msgid "an Exchange server account's server, address and user name can't be chang
 msgstr "bir Exchange sunucu hesabının postaları buraya geldikten sonra sunucusu, adresi ve kullanıcı adı değiştirilemez: hesabı kaldırıp diğerini ekleyin"
 
 #. what a command says
+#: crates/engine/src/cmd/signature.rs
+msgid "an HTML signature can't carry the picture {src}: only a picture on the web, or one written into the HTML (a data: address), goes out with it"
+msgstr ""
+
+#. what a command says
 #: crates/model/src/signature.rs
 #, fuzzy
 msgid "an HTML signature shows pictures from their web address only: remove this signature's pictures first"

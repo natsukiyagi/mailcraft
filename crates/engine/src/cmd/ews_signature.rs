@@ -109,8 +109,9 @@ pub(crate) fn take(mb: &mut Mailbox, account: Id, found: &EwsSignature) -> Optio
     let rich = (!html.is_empty()).then(|| mailcraft_mime_model::rich::from_html(html));
     // HTML sent as written, unless it shows pictures it would have to be sent with, or shows
     // nothing at all (then the plain text goes, as it does in the body below).
-    // (Kept as it would go out: cleaned now, not only when it is sent.)
-    let cleaned = if html.is_empty() { String::new() } else { mailcraft_html::quotable(html) };
+    // (Kept as it would go out: cleaned now, not only when it is sent, with the look its own
+    // style sheet gives it written into it, #1652.)
+    let cleaned = if html.is_empty() { String::new() } else { mailcraft_html::signature_html(html, None) };
     let as_written = rich.as_ref().is_some_and(|rich| !shows_parts(html) && !cleaned.trim().is_empty() && shows_anything(&cleaned, rich));
     // Its words and look as rich text; HTML with no words (a logo alone) shows its pictures'
     // descriptions, as `signature.html` does.

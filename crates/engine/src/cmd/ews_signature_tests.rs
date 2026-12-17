@@ -137,7 +137,7 @@ fn html_kept_to_be_sent_is_what_would_go_out() {
     };
     apply_ews_mail(&mut s, result(account, Some(found.clone()))).unwrap();
     let kept = s.mailbox.signature(NAME).unwrap().html().expect("sent as written").to_owned();
-    assert_eq!(kept, mailcraft_html::quotable(&found.html));
+    assert_eq!(kept, mailcraft_html::signature_html(&found.html, None));
     assert!(!kept.contains("url(") && !kept.contains("javascript:") && !kept.contains("iframe"), "{kept:?}");
 }
 
@@ -361,4 +361,21 @@ fn html_that_shows_nothing_is_not_sent_as_written_and_the_text_goes_instead() {
     let signature = s.mailbox.signature(NAME).unwrap();
     assert!(signature.html().is_none(), "no blank HTML for recipients who read HTML");
     assert_eq!(signature.plain().trim(), "Ada Lovelace");
+}
+
+/// A signature the server keeps with a style sheet has what the sheet says written into it as it
+/// comes in, so that it goes out looking as it did there (#1652).
+#[test]
+fn html_with_a_style_sheet_keeps_its_look_written_into_it() {
+    let (mut s, account) = session();
+    let found = EwsSignature {
+        html:
+            "<html><head><style>.name { color:#1f4e79; font-weight:bold }</style></head><body><p class=\"name\">Ada</p><p>Engines</p></body></html>"
+                .into(),
+        ..server_signature()
+    };
+    apply_ews_mail(&mut s, result(account, Some(found))).unwrap();
+    let kept = s.mailbox.signature(NAME).unwrap().html().expect("sent as written").to_owned();
+    assert!(kept.contains("<p class=\"name\" style=\"color:#1f4e79;font-weight:bold\">Ada</p><p>Engines</p>"), "{kept:?}");
+    assert!(!kept.contains("<style"), "{kept:?}");
 }

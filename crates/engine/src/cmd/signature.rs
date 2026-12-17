@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
             r#"{"name": string, "details": {"name"?, "title"?, "organisation"?, "phone"?, "mobile"?, "email"?, "website"?, "address"?: string}, "restart"?: bool (lay it out again after it was edited by hand)} — lays the signature out from the details (the logo is its first picture); after a hand edit only keeps them, unless restart"#,
         ),
         CommandSpec::new("signature.html", "HTML Signature", "File › Signatures", html).params(
-            r#"{"name"?: string (default: the open one), "html": string (the signature's own HTML, at most 64 KB; sent as written once cleaned of what runs or tracks; pictures only from their web address) | null (rich text again, of what the HTML made)} — makes it an HTML signature, or a rich one again"#,
+            r#"{"name"?: string (default: the open one), "html": string (the signature's own HTML, at most 64 KB; sent as written once cleaned of what runs or tracks, the look its own style sheet gives it written into it; pictures from their web address or written into it as `data:`, one from this computer refused) | null (rich text again, of what the HTML made)} — makes it an HTML signature, or a rich one again"#,
         ),
         CommandSpec::new("signature.open", "Edit Signature", "File › Signatures", open)
             .pure()
@@ -403,6 +403,14 @@ fn html(s: &mut Session, v: &Value) -> CmdResult {
         Some(Value::String(h)) => Some(h.clone()),
         _ => return Err(bad("`html` is the signature's HTML, or null")),
     };
+    // A picture it shows that can't go out with it is refused here, with the reason, rather than
+    // left out of every message without a word (#1652).
+    if let Some(src) = html.as_deref().and_then(mailcraft_html::signature_picture_left_behind) {
+        return Err(failed!(
+            "an HTML signature can't carry the picture {src}: only a picture on the web, or one written into the HTML (a data: address), goes out with it",
+            src
+        ));
+    }
     let open = names_open(s, v);
     // Changed whole or not at all.
     let sig = named(s, v)?;
