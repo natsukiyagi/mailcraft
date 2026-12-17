@@ -3652,6 +3652,7 @@ dependencies = [
  "mailcraft-engine",
  "mailcraft-jmap",
  "mailcraft-mcp",
+ "mailcraft-mime-model",
  "mailcraft-model",
  "mailcraft-net",
  "mailcraft-pst",

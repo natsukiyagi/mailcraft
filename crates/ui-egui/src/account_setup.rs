@@ -2297,7 +2297,7 @@ impl AccountSetup {
             if self.advanced {
                 indented(ui, |ui| {
                     ui.checkbox(&mut self.manual, tl!("Let me set up my account manually"));
-                    field(ui, pass, "name", tl!("Your name"), &mut self.name, tl!("The name people you write to will see"), LINE);
+                    self.your_name(ui, pass);
                 });
             }
         });
@@ -2507,6 +2507,13 @@ impl AccountSetup {
                     note(ui, kept_where(app), t.text_dim);
                 } else {
                     note(ui, tl!("This build can't connect to mail servers. The account can still be added."), t.text_dim);
+                }
+                // The name people see on mail from the account: asked here, where every new
+                // account that signs in with a password passes, and not only behind the first
+                // page's advanced options, so it doesn't go out as the bare address (#1628).
+                // (After the password, which keeps the keyboard as the page's first field.)
+                if self.edit.is_none() {
+                    self.your_name(ui, pass);
                 }
                 if can_own && !own && app.services.sign_in.is_some() {
                     if !self.own.offered.is_empty() {
@@ -2754,9 +2761,11 @@ impl AccountSetup {
                 }
             }
             let address = shown(self.email.trim(), 120);
+            // The name recipients see comes first: it is the one people look for here, and the
+            // folder pane's name below it never goes out with mail (#1628).
+            self.your_name(ui, pass);
             field(ui, pass, "accountName", tl!("Account name"), &mut self.account_name, &address, LINE);
             note(ui, tl!("Shown in the folder pane, such as Work or Home. Leave it empty to show the address."), t.text_dim);
-            field(ui, pass, "name", tl!("Your name"), &mut self.name, tl!("The name people you write to will see"), LINE);
             if let Some(account) = managed_account {
                 caption(ui, tl!("Signatures"), &t);
                 let fields = [(tl!("New messages"), account.signature.as_str()), (tl!("Replies and forwards"), account.reply_signature())];
@@ -2946,6 +2955,11 @@ impl AccountSetup {
             edit.id(password_id()).char_limit(SECRET).hint_text(hint.to_owned())
         });
         pass.field(&resp);
+    }
+
+    /// The owner's name as the people they write to see it: the From of the account's mail.
+    fn your_name(&mut self, ui: &mut Ui, pass: &mut Pass) {
+        field(ui, pass, "name", tl!("Your name"), &mut self.name, tl!("The name people you write to will see"), LINE);
     }
 
     /// The user name and the two servers.
@@ -3328,6 +3342,8 @@ mod tests {
     mod reveal;
     /// An address at a domain nobody here knows (#761).
     mod unknown_domain;
+    /// The name the account's mail goes out with, asked where a password account signs in (#1628).
+    mod your_name;
 
     /// Wednesday 2026-10-14 16:00 UTC.
     const NOW: i64 = 1_791_993_600;

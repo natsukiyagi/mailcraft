@@ -56,11 +56,14 @@ fn the_account_name_field_is_on_the_settings_page() {
 }
 
 /// The "Your name" hint says what the name is for (#1429). A hint is not in the accessibility
-/// tree, so this reads the two places (setup and Account Settings) that give it from the source.
+/// tree, so this reads the source: the one field that gives it, shown by the first page's advanced
+/// options, the sign-in page and Account Settings.
 #[test]
 fn the_your_name_hint_says_what_it_is_for() {
     let src = include_str!("../../account_setup.rs");
-    assert_eq!(src.matches(r#"tl!("The name people you write to will see")"#).count(), 2);
+    assert_eq!(src.matches(r#"tl!("The name people you write to will see")"#).count(), 1);
+    // (Written once, in the one field every page that asks for the name shows, #1628.)
+    assert_eq!(src.matches("self.your_name(ui, pass)").count(), 3);
     assert!(!src.contains("As the people you write to see it"));
 }
 
