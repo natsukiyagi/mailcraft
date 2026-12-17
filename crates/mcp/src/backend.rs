@@ -258,7 +258,11 @@ impl Remote {
         let reply = match self.roundtrip(&auth, MAX_LINE) {
             Ok(reply) => reply,
             Err(Trip::NotSent(e) | Trip::Lost(e)) => return Err(Trip::NotSent(e)),
-            Err(Trip::TooLong) => return Err(not_sent("the answer to `auth` was too long")),
+            // (The rest of that answer is still unread on this connection: it is not used again.)
+            Err(Trip::TooLong) => {
+                self.conn = None;
+                return Err(not_sent("the answer to `auth` was too long"));
+            }
         };
         let v: Value = serde_json::from_str(reply.trim()).unwrap_or(Value::Null);
         if v.get("ok").and_then(Value::as_bool) == Some(true) {
