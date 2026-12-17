@@ -49,9 +49,15 @@ impl Selection {
     }
 }
 
+/// One step of undo: the text as it was. The text is shared, never changed once stored: a copy of
+/// the body (the engine keeps one through every command, to put back if the command fails) then
+/// copies the steps by reference, not the whole text once for each of them at every keystroke
+/// (#2907).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
-    text: RichText,
+    text: Arc<RichText>,
+    /// The characters in `text` ([`RichText::len`]), counted once when the step is stored.
+    chars: usize,
     selection: Selection,
     /// A picture's width this step puts back, kept beside the text by its holder.
     mark: Option<Mark>,
@@ -263,9 +269,9 @@ impl RichBody {
 
     fn push_step(&mut self, mark: Option<Mark>) {
         self.undo_pushes = self.undo_pushes.saturating_add(1);
-        self.undo.push(Step { text: self.text.clone(), selection: self.selection, mark });
+        self.undo.push(Step { text: Arc::new(self.text.clone()), chars: self.text.len(), selection: self.selection, mark });
         self.redo.clear();
-        let mut kept: usize = self.undo.iter().map(|s| s.text.len()).sum();
+        let mut kept: usize = self.undo.iter().map(|s| s.chars).sum();
         // Snapshots share a table's immutable allocation, so charge it once across the history.
         let mut tables = HashMap::<_, usize>::new();
         for table in self.undo.iter().flat_map(|step| step.text.pasted_tables()) {
@@ -277,7 +283,7 @@ impl RichBody {
         }
         while self.undo.len() > MAX_UNDO || (kept > MAX_UNDO_CHARS && self.undo.len() > 1) {
             let gone = self.undo.remove(0);
-            kept = kept.saturating_sub(gone.text.len());
+            kept = kept.saturating_sub(gone.chars);
             for table in gone.text.pasted_tables() {
                 if let Some(count) = tables.get_mut(&Arc::as_ptr(table)) {
                     *count -= 1;
@@ -755,7 +761,17 @@ impl RichBody {
         let mark = step.mark.map(swap);
         self.pending = None;
         self.typing = None;
-        Step { text: std::mem::replace(&mut self.text, step.text), selection: std::mem::replace(&mut self.selection, step.selection), mark }
+        // (The step's own text unless a copy of the body still shares it.)
+        let was = std::mem::replace(&mut self.text, Arc::unwrap_or_clone(step.text));
+        Step { chars: was.len(), text: Arc::new(was), selection: std::mem::replace(&mut self.selection, step.selection), mark }
+    }
+
+    /// Whether `other` keeps the very same stored texts for its undo and redo steps (a copy of
+    /// this body that shares them), for tests.
+    #[cfg(test)]
+    pub(crate) fn shares_steps_with(&self, other: &RichBody) -> bool {
+        let same = |a: &[Step], b: &[Step]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| Arc::ptr_eq(&x.text, &y.text));
+        same(&self.undo, &other.undo) && same(&self.redo, &other.redo)
     }
 }
 

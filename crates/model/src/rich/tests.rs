@@ -536,6 +536,38 @@ fn a_body_saved_as_plain_text_still_opens() {
     assert!(b4.text().is_empty());
 }
 
+/// A copy of a long message being written shares its undo steps rather than copying the whole
+/// text once for each of them (#2907): the engine copies the message being written through every
+/// command, every key typed included, to put it back if the command fails. Undo and redo work on
+/// either copy as before, and one leaves the other as it was.
+#[test]
+fn a_copy_of_the_body_shares_its_undo_steps() {
+    let line = "Words typed into a long message, one paragraph after another.";
+    let mut b = RichBody::default();
+    for _ in 0..MAX_UNDO {
+        b.type_text(line).unwrap();
+        b.type_text("\n").unwrap();
+    }
+    assert_eq!(b.undo_len(), MAX_UNDO);
+    let copy = b.clone();
+    assert!(copy.shares_steps_with(&b));
+    assert_eq!(copy, b);
+    // Undo and redo on one copy: the other is as it was, and still undoes.
+    let before = b.plain();
+    assert!(b.undo() && b.undo());
+    assert!(b.redo());
+    assert_eq!(copy.plain(), before);
+    assert_ne!(b.plain(), before);
+    let mut copy = copy;
+    assert!(copy.undo());
+    assert_eq!(copy.plain(), before.strip_suffix('\n').unwrap_or(&before));
+    assert!(b.redo());
+    assert_eq!(b.plain(), before);
+    // A copy taken once steps were undone shares the redo steps too.
+    assert!(b.undo());
+    assert!(b.clone().shares_steps_with(&b));
+}
+
 #[test]
 fn typing_is_one_undo_step_until_the_caret_moves() {
     let mut b = RichBody::default();
