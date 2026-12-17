@@ -158,6 +158,73 @@ pub struct State {
     /// Not kept: after a restart, such a message may have both.
     /// At most [`arrivals::MOST`], the latest.
     told: Option<(u64, VecDeque<Id>)>,
+    /// Why the last alert the host was asked for wasn't shown, as the log was told (#2889): said
+    /// once until it changes or an alert is shown again, so that a host that keeps refusing is in
+    /// the log without filling it.
+    refused: Option<String>,
+    /// What came of the last new mail that arrived ([`NewMail`], `ui.alerts`).
+    last_new_mail: Option<NewMail>,
+}
+
+/// What came of new mail that arrived (#2889): how many messages, how many alerts the host took,
+/// and when none, why. Counts only: nothing of the messages. In `ui.alerts` and in the log, so
+/// that a report of alerts that never come says which of the reasons it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewMail {
+    pub arrived: usize,
+    /// Of those, in accounts whose alerts for new mail are turned off.
+    pub muted: usize,
+    /// Alerts the host took.
+    pub shown: usize,
+    /// Why none was shown, when none was ([`Quiet::code`]).
+    pub quiet: Option<&'static str>,
+}
+
+/// Why new mail that arrived got no alert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quiet {
+    /// Every message was in an account whose alerts for new mail are turned off.
+    Muted,
+    /// File › Options' switch for new mail is off (and no rule asked for an alert).
+    SwitchedOff,
+    /// MailCraft was the window in front.
+    InFront,
+    /// There is nothing here to show alerts with (the browser, the command line).
+    NoHost,
+    /// The host was asked and showed none ([`AlertHost::show`] said why, in the log).
+    Refused,
+}
+
+impl Quiet {
+    pub fn code(self) -> &'static str {
+        match self {
+            Quiet::Muted => "muted",
+            Quiet::SwitchedOff => "switchedOff",
+            Quiet::InFront => "inFront",
+            Quiet::NoHost => "noHost",
+            Quiet::Refused => "refused",
+        }
+    }
+}
+
+/// Why `arrived` messages (`muted` of them in muted accounts, `ruled` of the rest a rule asked an
+/// alert for) got no alert, before the host is asked; `None` when the host is to be asked.
+pub fn quiet_before(arrived: usize, muted: usize, ruled: usize, on: bool, focused: bool, host: bool) -> Option<Quiet> {
+    if arrived == 0 {
+        return None;
+    }
+    if muted >= arrived {
+        Some(Quiet::Muted)
+    } else if !on && ruled == 0 {
+        Some(Quiet::SwitchedOff)
+    } else if focused {
+        Some(Quiet::InFront)
+    } else if !host {
+        Some(Quiet::NoHost)
+    } else {
+        None
+    }
 }
 
 /// Text from a message (or an appointment) made fit for an alert, as a name is shown (#454): one
@@ -264,22 +331,35 @@ pub(crate) fn plan_follow_ups(due: &[crate::reminders::MailRow], on: bool) -> Ve
 }
 
 /// Show what was planned, through the host when there is one; what was shown is remembered.
-fn show(app: &mut MailApp, planned: Vec<Planned>) {
-    let Some(host) = &app.services.alert else { return };
+/// Returns how many the host took.
+fn show(app: &mut MailApp, planned: Vec<Planned>) -> usize {
+    let Some(host) = &app.services.alert else { return 0 };
+    let mut taken: usize = 0;
     for p in planned {
         app.alerts.next_key = app.alerts.next_key.wrapping_add(1);
         let alert = DesktopAlert { key: app.alerts.next_key, kind: p.kind, title: p.title, body: p.body, opens: p.opens };
         match host.show(&alert) {
             Ok(()) => {
+                taken = taken.saturating_add(1);
                 if app.alerts.shown.len() >= KEPT {
                     app.alerts.shown.pop_front();
                 }
                 app.alerts.shown.push_back(alert);
+                if app.alerts.refused.take().is_some() {
+                    log::info!("desktop alerts: the system took one again");
+                }
             }
-            // (Nothing of the message in the log: only that it failed, and why.)
-            Err(e) => log::debug!("a desktop alert wasn't shown: {e}"),
+            // (Nothing of the message in the log: only that it failed, and why. Once until the
+            // reason changes, #2889: it used to be a debug line, which the log doesn't keep.)
+            Err(e) => {
+                if app.alerts.refused.as_deref() != Some(e.as_str()) {
+                    log::warn!("a desktop alert wasn't shown: {}", if e.is_empty() { "the system gave no reason" } else { e.as_str() });
+                    app.alerts.refused = Some(e);
+                }
+            }
         }
     }
+    taken
 }
 
 /// Messages fetched whole ([`crate::graph_fetch`]): those the engine's answer names, which a rule
@@ -299,13 +379,13 @@ pub(crate) fn downloaded(app: &mut MailApp, said: &Value) {
 /// Reminders that have just fallen due ([`crate::reminders::tick`]).
 pub fn reminders_due(app: &mut MailApp, due: &[Reminder]) {
     let planned = plan_reminders(due, app.ui.alert_reminders, app.session.prefs.twelve_hour);
-    show(app, planned);
+    let _ = show(app, planned);
 }
 
 /// Follow-up reminders that have just been raised ([`crate::reminders::tick`]).
 pub(crate) fn follow_ups_due(app: &mut MailApp, due: &[crate::reminders::MailRow]) {
     let planned = plan_follow_ups(due, app.ui.alert_reminders);
-    show(app, planned);
+    let _ = show(app, planned);
 }
 
 /// Whether a Send/Receive is under way, or waiting its turn.
@@ -349,10 +429,17 @@ pub fn tick(app: &mut MailApp, ctx: &egui::Context) {
         }
         found.extend(arrivals::alerted(&app.session.mailbox, &fresh));
     }
+    let arrived = found.len();
     found.retain(|arrival| app.session.mailbox.account(arrival.account).is_some_and(|a| !a.mute_desktop_mail));
+    let focused = ctx.input(|i| i.focused);
+    let on = app.ui.alert_new_mail;
+    if arrived > 0 {
+        let ruled = found.iter().filter(|a| a.rule).count();
+        let muted = arrived.saturating_sub(found.len());
+        let quiet = quiet_before(arrived, muted, ruled, on, focused, app.services.alert.is_some());
+        app.alerts.last_new_mail = Some(NewMail { arrived, muted, shown: 0, quiet: quiet.map(Quiet::code) });
+    }
     if !found.is_empty() {
-        let focused = ctx.input(|i| i.focused);
-        let on = app.ui.alert_new_mail;
         if !focused {
             let waiting = |a: &&Arrival| (on || a.rule) && app.session.mailbox.message(a.message).is_some_and(|m| m.rules_waiting.is_some());
             let still: Vec<Id> = found.iter().filter(waiting).map(|a| a.message).collect();
@@ -370,7 +457,26 @@ pub fn tick(app: &mut MailApp, ctx: &egui::Context) {
             }
         }
         let planned = plan_mail(&found, on, focused);
-        show(app, planned);
+        let asked = !planned.is_empty();
+        let shown = show(app, planned);
+        if let Some(note) = app.alerts.last_new_mail.as_mut() {
+            note.shown = shown;
+            if asked && shown == 0 && note.quiet.is_none() {
+                note.quiet = Some(Quiet::Refused.code());
+            }
+        }
+    }
+    if arrived > 0
+        && let Some(note) = &app.alerts.last_new_mail
+    {
+        // (Counts only, #2889: what a report of alerts that never come needs, nothing of the mail.)
+        log::info!(
+            "new mail: {} arrived ({} in accounts with alerts off), {} desktop alert(s) shown{}",
+            note.arrived,
+            note.muted,
+            note.shown,
+            note.quiet.map(|q| format!(", none because: {q}")).unwrap_or_default()
+        );
     }
     let rev = app.session.rev();
     if app.alerts.idle.is_none() || app.alerts.idle_rev != rev || app.alerts.idle.as_ref().is_some_and(|(_, p)| *p != path) {
@@ -435,6 +541,7 @@ pub fn inspect(app: &MailApp, p: &Value) -> Value {
         "reminders": app.ui.alert_reminders,
         "available": app.services.alert.is_some() && trouble.is_none(),
         "trouble": trouble.map(AlertTrouble::code),
+        "lastNewMail": app.alerts.last_new_mail,
         "shown": shown,
     })
 }

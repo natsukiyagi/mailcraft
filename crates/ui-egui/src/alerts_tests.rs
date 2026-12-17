@@ -596,3 +596,87 @@ fn a_rule_alert_comes_once_from_the_download_of_the_message_the_owner_opened() {
     frame(&mut app, &ctx, false);
     assert_eq!(told(&recorder).len(), 1, "once");
 }
+
+// ---- why new mail got no alert (#2889) ----
+
+/// A host that turns every alert down, as a system that won't show them does.
+#[derive(Clone, Default)]
+struct Refuser {
+    asked: Arc<Mutex<usize>>,
+}
+
+impl AlertHost for Refuser {
+    fn show(&self, _: &DesktopAlert) -> Result<(), String> {
+        *self.asked.lock().unwrap() += 1;
+        Err("turned off".into())
+    }
+}
+
+#[test]
+fn why_new_mail_got_no_alert_is_worked_out_in_order() {
+    // Nothing arrived: nothing to say.
+    assert_eq!(quiet_before(0, 0, 0, true, false, true), None);
+    // Every message in a muted account comes first, whatever else holds.
+    assert_eq!(quiet_before(2, 2, 0, true, true, false), Some(Quiet::Muted));
+    // The switch off, with no rule asking.
+    assert_eq!(quiet_before(2, 1, 0, false, false, true), Some(Quiet::SwitchedOff));
+    // A rule asks even with the switch off: then the window in front holds it back.
+    assert_eq!(quiet_before(2, 0, 1, false, true, true), Some(Quiet::InFront));
+    assert_eq!(quiet_before(1, 0, 0, true, true, true), Some(Quiet::InFront));
+    assert_eq!(quiet_before(1, 0, 0, true, false, false), Some(Quiet::NoHost));
+    // Otherwise the host is asked.
+    assert_eq!(quiet_before(1, 0, 0, true, false, true), None);
+    assert_eq!(quiet_before(3, 1, 1, false, false, true), None);
+}
+
+#[test]
+fn what_came_of_the_last_new_mail_is_in_ui_alerts() {
+    let (mut app, recorder, account, inbox) = window();
+    let ctx = egui::Context::default();
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"], Value::Null);
+    // In front: none, and why.
+    run(&mut app, &ctx, true, account, inbox, &[(2, "Rowan Pike", "Seen in the window")]);
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"], json!({"arrived": 1, "muted": 0, "shown": 0, "quiet": "inFront"}));
+    // Elsewhere: shown.
+    run(&mut app, &ctx, false, account, inbox, &[(3, "A", "One"), (4, "B", "Two")]);
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"], json!({"arrived": 2, "muted": 0, "shown": 2, "quiet": null}));
+    assert_eq!(recorder.shown.lock().unwrap().len(), 2);
+    // A run with nothing new leaves what the last one said.
+    run(&mut app, &ctx, false, account, inbox, &[]);
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"]["arrived"], 2);
+    // The switch off.
+    app.execute("ui.desktopAlerts", json!({"newMail": false})).unwrap();
+    run(&mut app, &ctx, false, account, inbox, &[(5, "C", "Three")]);
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"]["quiet"], "switchedOff");
+    app.execute("ui.desktopAlerts", json!({"newMail": true})).unwrap();
+    // The account muted.
+    app.execute("account.edit", json!({"id": account, "desktopMailAlerts": false})).unwrap();
+    run(&mut app, &ctx, false, account, inbox, &[(6, "D", "Four")]);
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"], json!({"arrived": 1, "muted": 1, "shown": 0, "quiet": "muted"}));
+    app.execute("account.edit", json!({"id": account, "desktopMailAlerts": true})).unwrap();
+    // No host (the browser, the command line).
+    app.services.alert = None;
+    run(&mut app, &ctx, false, account, inbox, &[(7, "E", "Five")]);
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"]["quiet"], "noHost");
+}
+
+#[test]
+fn a_host_that_turns_alerts_down_is_said_once_and_the_run_says_refused() {
+    let (mut app, _, account, inbox) = window();
+    let refuser = Refuser::default();
+    app.services.alert = Some(Box::new(refuser.clone()));
+    let ctx = egui::Context::default();
+    run(&mut app, &ctx, false, account, inbox, &[(2, "A", "One")]);
+    assert_eq!(inspect(&app, &json!({}))["lastNewMail"], json!({"arrived": 1, "muted": 0, "shown": 0, "quiet": "refused"}));
+    assert_eq!(app.alerts.refused.as_deref(), Some("turned off"));
+    // Asked again next time (the system may have changed its mind), and nothing was kept as shown.
+    run(&mut app, &ctx, false, account, inbox, &[(3, "B", "Two")]);
+    assert_eq!(*refuser.asked.lock().unwrap(), 2);
+    assert!(inspect(&app, &json!({}))["shown"].as_array().unwrap().is_empty());
+    // Once one is shown again, the next refusal is said again.
+    let recorder = Recorder::default();
+    app.services.alert = Some(Box::new(recorder.clone()));
+    run(&mut app, &ctx, false, account, inbox, &[(4, "C", "Three")]);
+    assert_eq!(app.alerts.refused, None);
+    assert_eq!(recorder.shown.lock().unwrap().len(), 1);
+}

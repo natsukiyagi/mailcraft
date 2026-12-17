@@ -105,6 +105,32 @@ pub fn escape_markup(text: &str) -> String {
     out
 }
 
+/// Whether Windows' setting for a program's toasts (`NotificationSetting`, by its number) keeps
+/// MailCraft's back: the owner's no for MailCraft (1), for every program (2), or a policy's (3).
+/// Not "not toast capable by its manifest" (4), which is about a packaged app's manifest, which
+/// this program has none of: a toast is tried then (#2889). Nor a number Windows may add later.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn toast_refused(setting: i32) -> bool {
+    matches!(setting, 1..=3)
+}
+
+/// Windows' setting for a program's toasts, in words, for the log.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn toast_setting(setting: i32) -> &'static str {
+    match setting {
+        0 => "Windows shows MailCraft's notifications",
+        1 => "notifications are turned off for MailCraft in Windows' Settings",
+        2 => "notifications are turned off for every program in Windows' Settings",
+        3 => "notifications are turned off by a policy",
+        4 => "Windows says MailCraft isn't toast capable by its manifest (tried all the same)",
+        _ => "Windows' setting for MailCraft's notifications is one this version doesn't know (tried all the same)",
+    }
+}
+
+#[cfg(test)]
+#[path = "toast_setting_tests.rs"]
+mod toast_setting_tests;
+
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
 mod freedesktop {
     use std::collections::{HashMap, VecDeque};
@@ -216,7 +242,8 @@ mod freedesktop {
                         shown.push_back((id, alert.key));
                     }
                 }
-                Err(e) => log::debug!("a desktop alert wasn't shown: {e}"),
+                // (At warn, #2889: a debug line isn't kept in the log a report brings.)
+                Err(e) => log::warn!("a desktop alert wasn't shown: the notification service said {e}"),
             }
         }
         Ok(())
@@ -307,7 +334,9 @@ mod toasts {
     use mailcraft_ui_egui::alerts::{AlertHost, AlertTrouble, DesktopAlert};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
-    use windows::UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager, ToastTemplateType};
+    use windows::UI::Notifications::{
+        NotificationSetting, ToastFailedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier, ToastTemplateType,
+    };
     use windows::core::{HSTRING, IInspectable};
 
     use super::{Clicks, drain};
@@ -323,6 +352,8 @@ mod toasts {
         rx: Receiver<u64>,
         installed: bool,
         turned_off: Mutex<bool>,
+        /// What the log was last told of Windows' setting for MailCraft's notifications.
+        said: Mutex<Option<String>>,
         kept: Mutex<VecDeque<ToastNotification>>,
     }
 
@@ -330,20 +361,51 @@ mod toasts {
         pub fn new(ctx: egui::Context) -> Toasts {
             let (clicks, rx) = Clicks::new(ctx);
             let installed = crate::install::this_copy() == crate::install::Install::Msi;
-            Toasts { clicks, rx, installed, turned_off: Mutex::new(false), kept: Mutex::new(VecDeque::new()) }
+            if !installed {
+                // (Said at start, #2889: Options says it too, but a report brings the log.)
+                log::info!("desktop alerts can't be shown: this copy isn't the one the .msi installed, so Windows doesn't know it");
+            }
+            Toasts { clicks, rx, installed, turned_off: Mutex::new(false), said: Mutex::new(None), kept: Mutex::new(VecDeque::new()) }
         }
 
-        fn toast(&self, alert: &DesktopAlert) -> windows::core::Result<()> {
-            let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?;
-            if let Ok(setting) = notifier.Setting() {
-                let off = setting != NotificationSetting::Enabled;
-                if let Ok(mut turned_off) = self.turned_off.lock() {
-                    *turned_off = off;
-                }
-                if off {
-                    return Err(windows::core::Error::empty());
-                }
+        /// Tell the log what Windows says of MailCraft's notifications, when that changed.
+        fn say_once(&self, what: Option<&str>) {
+            let Ok(mut said) = self.said.lock() else { return };
+            if said.as_deref() == what {
+                return;
             }
+            match what {
+                Some(what) => log::warn!("desktop alerts: {what}"),
+                None => log::info!("desktop alerts: Windows shows MailCraft's notifications"),
+            }
+            *said = what.map(str::to_owned);
+        }
+
+        fn toast(&self, alert: &DesktopAlert) -> Result<(), String> {
+            let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID)).map_err(|e| e.to_string())?;
+            // What Windows says of MailCraft's notifications. Only the owner's, the system's or a
+            // policy's no keeps the toast back; "not toast capable by its manifest" is about a
+            // packaged app's manifest, which this program has none of, and is tried all the same
+            // (#2889). Said in the log once, until it changes.
+            match notifier.Setting() {
+                Ok(setting) => {
+                    let off = super::toast_refused(setting.0);
+                    if let Ok(mut turned_off) = self.turned_off.lock() {
+                        *turned_off = off;
+                    }
+                    self.say_once(if setting == NotificationSetting::Enabled { None } else { Some(super::toast_setting(setting.0)) });
+                    if off {
+                        return Err(super::toast_setting(setting.0).to_owned());
+                    }
+                }
+                // (Windows doesn't know the AppUserModelID: no Start menu shortcut carries it.)
+                Err(e) => self.say_once(Some(&format!("Windows can't say whether it shows them ({e})"))),
+            }
+            self.show_on(&notifier, alert).map_err(|e| e.to_string())
+        }
+
+        /// The toast for `alert`, handed to `notifier`.
+        fn show_on(&self, notifier: &ToastNotifier, alert: &DesktopAlert) -> windows::core::Result<()> {
             // A title line and a body line, as text nodes: nothing of the message is read as XML.
             let xml: XmlDocument = ToastNotificationManager::GetTemplateContent(ToastTemplateType::ToastText02)?;
             let lines = xml.GetElementsByTagName(&HSTRING::from("text"))?;
@@ -357,6 +419,18 @@ mod toasts {
                 clicks.clicked(key);
                 Ok(())
             }))?;
+            // A toast Windows takes and then doesn't show says so here, not to `Show` (#2889).
+            let failed = toast.Failed(&TypedEventHandler::<ToastNotification, ToastFailedEventArgs>::new(move |_, args| {
+                let code = args.as_ref().and_then(|a| a.ErrorCode().ok());
+                match code {
+                    Some(code) => log::warn!("a desktop alert wasn't shown: Windows said {code} ({})", code.message()),
+                    None => log::warn!("a desktop alert wasn't shown: Windows said it failed"),
+                }
+                Ok(())
+            }));
+            if let Err(e) = failed {
+                log::debug!("desktop alerts: a toast's failure can't be heard ({e})");
+            }
             notifier.Show(&toast)?;
             if let Ok(mut kept) = self.kept.lock() {
                 if kept.len() >= KEPT {
@@ -373,7 +447,7 @@ mod toasts {
             if !self.installed {
                 return Err("not installed by the .msi".into());
             }
-            self.toast(alert).map_err(|e| e.to_string())
+            self.toast(alert)
         }
         fn trouble(&self) -> Option<AlertTrouble> {
             if !self.installed {
