@@ -47,6 +47,9 @@ mod invitation;
 mod picture_rgba_tests;
 // Readable from `crate::fonts`' tests, which lay a message out to see what it is drawn in.
 mod copy_html;
+mod delivery;
+#[cfg(test)]
+mod delivery_tests;
 #[cfg(test)]
 mod font_faces_tests;
 pub(crate) mod layout;
@@ -549,6 +552,8 @@ fn header(app: &mut MailApp, ui: &mut Ui, m: &Arc<Message>, place: Place, pictur
         unsubscribe::bar(app, ui, m, place, &t);
         // What checking its Digital signature found (#30).
         signature::bar(app, ui, m, place, &t);
+        // What a bounce means, when Microsoft's words don't say it plainly (#2715).
+        delivery::bar(app, ui, m, place, &t);
         let subject = if m.subject.trim().is_empty() { tl!("(no subject)") } else { m.subject.as_str() };
         let mut show_subject = |ui: &mut Ui| {
             fields.add(ui, select::Field::Subject, egui::Label::new(egui::RichText::new(subject).font(semibold(17.0)).color(t.text)).wrap());

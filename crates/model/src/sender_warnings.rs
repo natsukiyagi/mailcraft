@@ -429,7 +429,7 @@ const MAX_NAME_WORDS: usize = 64;
 /// cut at its digits).
 const MAX_PARTS_JOINED: usize = 4;
 /// The addresses a mail server's own reports come from (RFC 5321, 4.5.1; bounces).
-const BOUNCE_SENDERS: [&str; 2] = ["postmaster", "mailer-daemon"];
+pub(crate) const BOUNCE_SENDERS: [&str; 2] = ["postmaster", "mailer-daemon"];
 /// A run of this many consonants in a domain's name is no word of any language mail is written in.
 const MACHINE_CONSONANTS: usize = 6;
 /// Letters and digits that change places this many times in a domain's name (`k7x9q2`) are a

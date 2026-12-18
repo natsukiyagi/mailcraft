@@ -11287,6 +11287,11 @@ msgid "Microsoft 365"
 msgstr "Microsoft 365"
 
 #. interface
+#: crates/ui-egui/src/reading/delivery.rs
+msgid "Microsoft 365 didn't deliver your message: it doesn't trust mail from your organisation yet (5.7.708)."
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/account_setup/exchange.rs
 #, fuzzy
 msgid "Microsoft 365 mail is added as a Microsoft account: you sign in on Microsoft's own page in your browser, and MailCraft never sees your password."
@@ -23706,6 +23711,11 @@ msgstr "Ez a válasz túl hosszú a levelezőkiszolgáló számára: rövidítse
 #, fuzzy
 msgid "This report is too long to send: shorten what you wrote, or untick Include diagnostics."
 msgstr "Ez a jelentés túl hosszú ahhoz, hogy elküldjük: lerövidítse az Ön által írt szavakat, vagy kikapcsolja a diagnosztikát."
+
+#. interface
+#: crates/ui-egui/src/reading/delivery.rs
+msgid "This report says Microsoft turned your message away on its way out of your organisation, because of the reputation of the addresses it sends your organisation's mail from. Microsoft decides this for your organisation's whole Microsoft 365 account, often one that is new or has just added its own domain: MailCraft and the recipient can't change it. Your Microsoft 365 administrator can check that no account of the organisation has been sending spam and that its domain's SPF, DKIM and DMARC records are in place, then ask Microsoft support to lift the restriction."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/forms.rs

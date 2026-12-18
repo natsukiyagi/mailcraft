@@ -24,6 +24,9 @@ pub mod dav;
 pub mod dav_down;
 mod dav_find;
 mod dav_server;
+pub mod delivery_report;
+#[cfg(test)]
+mod delivery_report_tests;
 pub mod device_limits;
 #[cfg(test)]
 mod device_limits_tests;
