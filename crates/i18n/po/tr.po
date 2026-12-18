@@ -13931,6 +13931,11 @@ msgid "Only keep your custom-domain address if both addresses are aliases of the
 msgstr "Özel alan adlı adresinizi yalnızca her iki adres de aynı Microsoft posta kutusunun diğer adlarıysa saklayın."
 
 #. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Only keep {typed} if both addresses are aliases of the same Microsoft account."
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/auto_replies.rs
 #, fuzzy
 msgid "Only my contacts"
@@ -18727,6 +18732,11 @@ msgstr "Yeniden oturum açıp {typed} hesabını seçin veya ayrı bir hesap kur
 #, fuzzy
 msgid "Sign in again and pick {typed} on the sign-in page, or set up the account you signed in as instead."
 msgstr "Yeniden oturum açıp oturum açma sayfasında {typed} hesabını seçin veya bunun yerine oturum açtığınız hesabı kurun."
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Sign in again and pick {typed} on the sign-in page."
+msgstr ""
 
 #. android
 #: apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/Accounts.kt
@@ -32721,6 +32731,11 @@ msgstr "{server} (Bu sunucu oturum açma gerektiriyor: Hesap ayarlarında \"Gide
 #, fuzzy
 msgid "{service} account"
 msgstr "{service} hesabı"
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "{signedIn} is already set up in MailCraft (\"{account}\" in the folder pane), so it can't be added again."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/reading.rs

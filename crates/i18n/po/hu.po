@@ -13905,6 +13905,11 @@ msgid "Only keep your custom-domain address if both addresses are aliases of the
 msgstr "Csak akkor tartsa meg az egyedi domain címét, ha mindkét cím azonos Microsoft postafiók álneve."
 
 #. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Only keep {typed} if both addresses are aliases of the same Microsoft account."
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/auto_replies.rs
 #, fuzzy
 msgid "Only my contacts"
@@ -18690,6 +18695,11 @@ msgstr "Írja be újra és válassza ki a {typed}, vagy változtassa meg az e-ma
 #, fuzzy
 msgid "Sign in again and pick {typed} on the sign-in page, or set up the account you signed in as instead."
 msgstr "Jelentkezzen be újra a következő fiókkal: {typed}. Azt a fiókot is beállíthatja, amellyel bejelentkezett."
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Sign in again and pick {typed} on the sign-in page."
+msgstr ""
 
 #. android
 #: apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/Accounts.kt
@@ -32681,6 +32691,11 @@ msgstr "{server} (Ez a szerver bejelentkezést kér: a fiók beállításaiban t
 #, fuzzy
 msgid "{service} account"
 msgstr "{service}-fiók"
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "{signedIn} is already set up in MailCraft (\"{account}\" in the folder pane), so it can't be added again."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/reading.rs

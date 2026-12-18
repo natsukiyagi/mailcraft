@@ -11549,6 +11549,11 @@ msgid "Only keep your custom-domain address if both addresses are aliases of the
 msgstr ""
 
 #. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Only keep {typed} if both addresses are aliases of the same Microsoft account."
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/auto_replies.rs
 msgid "Only my contacts"
 msgstr ""
@@ -15508,6 +15513,11 @@ msgstr ""
 #. interface
 #: crates/ui-egui/src/account_setup.rs
 msgid "Sign in again and pick {typed} on the sign-in page, or set up the account you signed in as instead."
+msgstr ""
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Sign in again and pick {typed} on the sign-in page."
 msgstr ""
 
 #. android
@@ -27209,6 +27219,11 @@ msgstr ""
 #. interface
 #: crates/ui-egui/src/account_setup.rs
 msgid "{service} account"
+msgstr ""
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "{signedIn} is already set up in MailCraft (\"{account}\" in the folder pane), so it can't be added again."
 msgstr ""
 
 #. interface

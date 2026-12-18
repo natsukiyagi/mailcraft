@@ -13927,6 +13927,11 @@ msgid "Only keep your custom-domain address if both addresses are aliases of the
 msgstr "Só mantenha o endereço de domínio próprio se ambos forem aliases da mesma caixa Microsoft."
 
 #. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Only keep {typed} if both addresses are aliases of the same Microsoft account."
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/auto_replies.rs
 #, fuzzy
 msgid "Only my contacts"
@@ -18723,6 +18728,11 @@ msgstr "Entre de novo e escolha {typed}, ou mude o endereço de e-mail para inic
 #, fuzzy
 msgid "Sign in again and pick {typed} on the sign-in page, or set up the account you signed in as instead."
 msgstr "Entre de novo e escolha {typed} na página de entrada, ou configure a conta com a qual entrou."
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Sign in again and pick {typed} on the sign-in page."
+msgstr ""
 
 #. android
 #: apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/Accounts.kt
@@ -32718,6 +32728,11 @@ msgstr "{server} (Este servidor pede entrada: desmarque \"Meu servidor de saída
 #, fuzzy
 msgid "{service} account"
 msgstr "conta {service}"
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "{signedIn} is already set up in MailCraft (\"{account}\" in the folder pane), so it can't be added again."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/reading.rs

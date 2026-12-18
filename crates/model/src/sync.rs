@@ -301,6 +301,11 @@ pub struct Tokens {
     pub name: String,
     /// The address the provider knows them by (may be empty).
     pub email: String,
+    /// The address they signed in with on the provider's page, when the provider names it and it
+    /// isn't [`Tokens::email`] (may be empty): Microsoft's `preferred_username`, which for an
+    /// account with several aliases can be another of them than the primary one `email` names
+    /// (#1890). The same account's, so an account set up under it is this sign-in's too.
+    pub signed_in_with: String,
     /// The directory they signed in to, as the provider names it (may be empty): Microsoft's
     /// identity token says it, and it tells an organisation's account from a personal one
     /// ([`crate::Directory::of_tenant`]). An identifier, not a secret; kept in memory like the rest.
@@ -350,11 +355,22 @@ impl Tokens {
 
     /// Whether these are somebody else's than the account's whose address is `email` and whose
     /// user name is `username` (either may be empty): the provider named who signed in, and it
-    /// is neither, whatever the case. Tokens that name nobody are taken to be the account's.
+    /// is neither, whatever the case. Tokens that name nobody are taken to be the account's. The
+    /// address signed in with ([`Tokens::signed_in_with`]) is as good as the one named: both are
+    /// the same account's own (#1890).
     pub fn someone_else(&self, email: &str, username: &str) -> bool {
         let who = self.email.trim();
-        let is = |name: &str| !name.trim().is_empty() && name.trim().eq_ignore_ascii_case(who);
+        let with = self.signed_in_with.trim();
+        let same = |a: &str, b: &str| !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b);
+        let is = |name: &str| same(name, who) || same(name, with);
         !who.is_empty() && !is(email) && !is(username)
+    }
+
+    /// Whether the address typed, `email`, is the one these name only through the address signed
+    /// in with ([`Tokens::signed_in_with`]), the provider naming the account by another (#1890).
+    pub fn by_another_alias(&self, email: &str) -> bool {
+        let (email, with) = (email.trim(), self.signed_in_with.trim());
+        !email.is_empty() && !with.is_empty() && email.eq_ignore_ascii_case(with) && !email.eq_ignore_ascii_case(self.email.trim())
     }
 }
 

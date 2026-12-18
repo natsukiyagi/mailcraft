@@ -1849,8 +1849,9 @@ fn tokens_from(answer: &Answer, earlier_refresh: &str, expected: Expected, now: 
 
 /// Who signed in, from the identity token that may come with the others (a JWT: three parts in
 /// base64, of which the middle one is JSON): the name, the address from `email` or else
-/// `preferred_username`, and the directory that signed them in (`tid`). Only these three fields
-/// are set, and any of them may be empty.
+/// `preferred_username`, the address signed in with (`preferred_username`, when it is another),
+/// and the directory that signed them in (`tid`). Only these four fields are set, and any of
+/// them may be empty.
 ///
 /// Whose it is and whether it is still good are checked first ([`vouched`]); it is read as
 /// hostile all the same.
@@ -1869,7 +1870,11 @@ fn identity(id_token: &str) -> Tokens {
     // is told from a personal one. Anything that isn't shaped like one says nothing.
     let tenant = claim("tid").trim();
     let tenant = if directory_id(tenant) { tenant.to_ascii_lowercase() } else { String::new() };
-    Tokens { name, email: address(claim("email")).or_else(|| address(claim("preferred_username"))).unwrap_or_default(), tenant, ..Default::default() }
+    let email = address(claim("email")).or_else(|| address(claim("preferred_username"))).unwrap_or_default();
+    // The address signed in with, when it is another of the account's own than the one named
+    // (#1890): a personal Microsoft account names its primary alias, whichever was typed.
+    let signed_in_with = address(claim("preferred_username")).filter(|with| !with.eq_ignore_ascii_case(&email)).unwrap_or_default();
+    Tokens { name, email, signed_in_with, tenant, ..Default::default() }
 }
 
 /// The claims of an identity token (a JWT: three parts in base64, of which the middle one is
@@ -2426,6 +2431,8 @@ mod permission_tests;
 mod revoke_tests;
 #[cfg(test)]
 mod scheme_tests;
+#[cfg(test)]
+mod signed_in_with_tests;
 #[cfg(test)]
 mod smtp_send_tests;
 #[cfg(test)]

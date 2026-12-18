@@ -132,7 +132,14 @@ pub(super) fn hand_back(kept: &mut Option<Tokens>, renewed: Option<Tokens>) {
     match kept {
         Some(kept) => kept.refresh = renewed.refresh,
         None => {
-            *kept = Some(Tokens { refresh: renewed.refresh, name: renewed.name, email: renewed.email, tenant: renewed.tenant, ..Default::default() })
+            *kept = Some(Tokens {
+                refresh: renewed.refresh,
+                name: renewed.name,
+                email: renewed.email,
+                signed_in_with: renewed.signed_in_with,
+                tenant: renewed.tenant,
+                ..Default::default()
+            })
         }
     }
 }

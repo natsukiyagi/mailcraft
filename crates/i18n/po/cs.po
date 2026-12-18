@@ -13951,6 +13951,11 @@ msgid "Only keep your custom-domain address if both addresses are aliases of the
 msgstr "Adresu s vlastní doménou ponechte, jen pokud jsou obě adresy aliasy téže poštovní schránky Microsoft."
 
 #. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Only keep {typed} if both addresses are aliases of the same Microsoft account."
+msgstr ""
+
+#. interface
 #: crates/ui-egui/src/auto_replies.rs
 #, fuzzy
 msgid "Only my contacts"
@@ -18753,6 +18758,11 @@ msgstr "Znovu se přihlaste a zvolte {typed}, nebo změňte e-mailovou adresu a 
 #, fuzzy
 msgid "Sign in again and pick {typed} on the sign-in page, or set up the account you signed in as instead."
 msgstr "Znovu se přihlaste a na přihlašovací stránce vyberte {typed}, nebo místo toho nastavte účet, pod kterým jste se přihlásili."
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "Sign in again and pick {typed} on the sign-in page."
+msgstr ""
 
 #. android
 #: apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/Accounts.kt
@@ -32928,6 +32938,11 @@ msgstr "{server} (Tento server vyžaduje přihlášení: v nastavení účtu zru
 #, fuzzy
 msgid "{service} account"
 msgstr "Účet {service}"
+
+#. interface
+#: crates/ui-egui/src/account_setup.rs
+msgid "{signedIn} is already set up in MailCraft (\"{account}\" in the folder pane), so it can't be added again."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/reading.rs

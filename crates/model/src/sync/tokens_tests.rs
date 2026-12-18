@@ -46,3 +46,21 @@ fn a_token_whose_start_isnt_known_keeps_the_old_rule() {
     // No access token is never fresh.
     assert!(!Tokens { access: String::new(), ..living(3_600) }.fresh(NOW));
 }
+
+/// (#1890) A personal Microsoft account with two aliases names its primary one, but the owner
+/// signed in with, and typed, the other: that is the same account, and nobody else is.
+#[test]
+fn the_address_signed_in_with_is_the_same_accounts() {
+    let noor = Tokens { email: "noor@example.org".into(), signed_in_with: " Noor@Outlook.example ".into(), ..Default::default() };
+    assert!(!noor.someone_else("noor@outlook.example", ""));
+    assert!(!noor.someone_else("noor@example.org", ""));
+    assert!(!noor.someone_else("other@example.org", "noor@outlook.example"));
+    assert!(noor.someone_else("other@outlook.example", ""));
+    assert!(noor.someone_else("", ""));
+    assert!(noor.by_another_alias("NOOR@outlook.example"));
+    assert!(!noor.by_another_alias("noor@example.org") && !noor.by_another_alias("other@outlook.example") && !noor.by_another_alias(""));
+    // Tokens that name nobody are the account's, as they were.
+    let nameless = Tokens { signed_in_with: "noor@outlook.example".into(), ..Default::default() };
+    assert!(!nameless.someone_else("anyone@example.org", ""));
+    assert!(!Tokens { email: "noor@example.org".into(), ..Default::default() }.by_another_alias("noor@outlook.example"));
+}

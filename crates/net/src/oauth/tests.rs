@@ -1368,7 +1368,10 @@ fn id_token(claims: &str) -> String {
 fn who(id_token: &str) -> (String, String) {
     let tokens = identity(id_token);
     // Nothing else is touched.
-    assert_eq!(Tokens { name: String::new(), email: String::new(), tenant: String::new(), ..tokens.clone() }, Tokens::default());
+    assert_eq!(
+        Tokens { name: String::new(), email: String::new(), signed_in_with: String::new(), tenant: String::new(), ..tokens.clone() },
+        Tokens::default()
+    );
     (tokens.name, tokens.email)
 }
 

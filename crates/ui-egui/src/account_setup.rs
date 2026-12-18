@@ -228,6 +228,16 @@ pub enum Action {
     PasswordInstead,
 }
 
+/// Which address a confirmed alias keeps, of a personal Microsoft account that signed in under
+/// another ([`AccountSetup::can_keep_alias`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AliasKept {
+    /// A custom-domain address typed, Microsoft naming another (its Outlook.com address).
+    CustomDomain,
+    /// An address in Microsoft's own domains typed, Microsoft naming a custom-domain alias (#1890).
+    Microsofts,
+}
+
 /// How setting the account up ended, for the last page to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
@@ -1736,6 +1746,17 @@ impl AccountSetup {
             self.go(Page::SomeoneElse);
             return;
         }
+        // Signed in with the address typed, which the provider names by another of the account's
+        // aliases (#1890): the account is the one typed, and its servers know it by the name the
+        // provider gave, as when an alias is kept.
+        if !own && tokens.by_another_alias(self.email.trim()) {
+            let previous_username = std::mem::replace(&mut self.username, tokens.email.trim().to_string());
+            self.add_confirmed_signed_in(app, tokens);
+            if self.page != Page::Done {
+                self.username = previous_username;
+            }
+            return;
+        }
         self.add_confirmed_signed_in(app, tokens);
     }
 
@@ -1769,17 +1790,34 @@ impl AccountSetup {
         }
     }
 
-    /// Offer alias confirmation only for custom-domain Outlook.com setup and a personal Microsoft identity.
+    /// Offer alias confirmation only for Outlook.com setup and a personal Microsoft identity: a
+    /// custom-domain address typed, or an address in Microsoft's own domains typed for an account
+    /// Microsoft names by a custom-domain alias ([`AliasKept::Microsofts`], #1890).
     fn can_keep_alias(&self) -> bool {
-        self.edit.is_none()
+        self.alias_kept().is_some()
+    }
+
+    /// Which of the two addresses [`AccountSetup::can_keep_alias`] would keep is the custom-domain
+    /// one, when it would keep one.
+    fn alias_kept(&self) -> Option<AliasKept> {
+        let microsofts = |domain: &str| provider::by_domain(domain).is_some_and(|preset| preset.service == "Outlook.com");
+        let typed = address(&self.email).map(|(_, domain)| domain)?;
+        let tokens = self.someone_else.as_ref()?;
+        let signed_in = address(tokens.email.trim()).map(|(_, domain)| domain)?;
+        let personal = self.edit.is_none()
             && self.service == "Outlook.com"
             && self.oauth.as_ref().is_some_and(|oauth| oauth.provider == OAuthProvider::Microsoft)
-            && address(&self.email).is_some_and(|(_, domain)| provider::by_domain(domain).is_none())
-            && self.someone_else.as_ref().is_some_and(|tokens| {
-                Directory::of_tenant(&tokens.tenant) == Directory::Personal
-                    && address(tokens.email.trim()).is_some()
-                    && tokens.someone_else(self.email.trim(), "")
-            })
+            && Directory::of_tenant(&tokens.tenant) == Directory::Personal
+            && tokens.someone_else(self.email.trim(), "");
+        if !personal {
+            None
+        } else if provider::by_domain(typed).is_none() {
+            Some(AliasKept::CustomDomain)
+        } else if microsofts(typed) && provider::by_domain(signed_in).is_none() {
+            Some(AliasKept::Microsofts)
+        } else {
+            None
+        }
     }
 
     /// Keep the entered sending address after explicit alias confirmation, using Microsoft's identity for authentication.
@@ -2211,7 +2249,7 @@ impl AccountSetup {
             Page::SignIn if self.waiting => self.signing_in_page(app, ui, &pass),
             Page::SignIn => self.sign_in_ended_page(app, ui, &pass),
             Page::Approval => self.approval_page(app, ui, &pass),
-            Page::SomeoneElse => self.someone_else_page(ui, &pass),
+            Page::SomeoneElse => self.someone_else_page(app, ui, &pass),
             Page::Password => self.password_page(app, ui, &mut pass),
             Page::ServerConsent => self.server_consent_page(ui, &pass),
             Page::Checking => {
@@ -2560,11 +2598,15 @@ impl AccountSetup {
     }
 
     /// Explain the identity mismatch and offer explicit choices; nothing is added until the owner chooses.
-    fn someone_else_page(&mut self, ui: &mut Ui, pass: &Pass) -> Option<Action> {
+    fn someone_else_page(&mut self, app: &MailApp, ui: &mut Ui, pass: &Pass) -> Option<Action> {
         let t = pass.t;
         let who = self.someone_else.as_ref().map(|tokens| line(&tokens.email, LINE)).unwrap_or_default();
         let typed = self.email.trim();
-        let can_keep_alias = self.can_keep_alias();
+        let alias_kept = self.alias_kept();
+        let can_keep_alias = alias_kept.is_some();
+        // The account signed in as can't be set up when one with its address is (#1890): said
+        // before "Use …" is pressed, with the account it is, and the button is left off.
+        let taken = app.session.mailbox.accounts.iter().find(|a| !who.is_empty() && a.email.trim().eq_ignore_ascii_case(&who));
         let mut keep_alias = false;
         page(ui, &t, |ui| {
             heading(ui, tl!("This isn't the account you typed"), &t);
@@ -2578,6 +2620,8 @@ impl AccountSetup {
                     ),
                     &[("typed", &shown(typed, 120))],
                 )
+            } else if taken.is_some() {
+                fmt(tl!("Sign in again and pick {typed} on the sign-in page."), &[("typed", &shown(typed, 120))])
             } else {
                 fmt(
                     tl!("Sign in again and pick {typed} on the sign-in page, or set up the account you signed in as instead."),
@@ -2585,9 +2629,24 @@ impl AccountSetup {
                 )
             };
             note(ui, &next, t.text_dim);
+            if let Some(account) = taken {
+                ui.add_space(4.0);
+                let said = fmt(
+                    tl!("{signedIn} is already set up in MailCraft (\"{account}\" in the folder pane), so it can't be added again."),
+                    &[
+                        ("signedIn", &shown(&who, 120)),
+                        ("account", &shown(if account.name.trim().is_empty() { &account.email } else { &account.name }, 120)),
+                    ],
+                );
+                note(ui, &said, t.text_dim);
+            }
             if can_keep_alias {
                 ui.add_space(4.0);
-                note(ui, tl!("Only keep your custom-domain address if both addresses are aliases of the same Microsoft mailbox."), t.text_dim);
+                let warning = match alias_kept {
+                    Some(AliasKept::Microsofts) => tl!("Only keep {typed} if both addresses are aliases of the same Microsoft account."),
+                    _ => tl!("Only keep your custom-domain address if both addresses are aliases of the same Microsoft mailbox."),
+                };
+                note(ui, &fmt(warning, &[("typed", &shown(typed, 120))]), t.text_dim);
                 let label = fmt(tl!("Keep {address}"), &[("address", &shown(typed, 40))]);
                 keep_alias = button(ui, &label, false, true).clicked();
             }
@@ -2595,7 +2654,7 @@ impl AccountSetup {
         });
         problem(ui, &self.error);
         let google = self.oauth.as_ref().is_some_and(|oauth| oauth.provider == OAuthProvider::Google);
-        let usable = address(&who).is_some();
+        let usable = address(&who).is_some() && taken.is_none();
         let use_label = fmt(tl!("Use {address}"), &[("address", &shown(&who, 40))]);
         let (mut again, mut take, mut alternative, mut back) = (false, false, false, false);
         strip(ui, self.page, |ui| {
@@ -3319,6 +3378,9 @@ mod tests {
     mod legacy_alias;
     /// An outgoing server with sign-in details of its own (#1089).
     mod outgoing_own_sign_in;
+    /// An Outlook.com address typed for a personal account Microsoft names by a custom-domain
+    /// alias, which may be set up already as an account of its own (#1890).
+    mod outlook_alias;
     /// An account with its own identity provider: the OAuth settings, Discover, the client
     /// secret, and a Microsoft or Google account set up for an own provider.
     mod own_provider;
@@ -4005,7 +4067,11 @@ mod tests {
         assert_eq!(page(&h), Some(Page::SomeoneElse));
         assert!(says(&h, "already set up") && says(&h, "not noor@example.org"));
         let taken = h.state().session.mailbox.accounts.iter().find(|a| a.email == "admin@example.org").map(|a| a.id).unwrap();
+        // (#1890) And said before it is pressed again: the button is off while it is taken.
+        assert!(says(&h, "admin@example.org is already set up in MailCraft"));
+        assert!(egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_role_and_label(Role::Button, "Use admin@example.org")).is_disabled());
         h.state_mut().execute("account.edit", json!({"id": taken, "email": "noor.old@example.org"})).unwrap();
+        h.run_steps(2);
         click(&mut h, "Use admin@example.org");
         assert_eq!(page(&h), Some(Page::Done));
         assert!(says(&h, "admin@example.org is set up"));
