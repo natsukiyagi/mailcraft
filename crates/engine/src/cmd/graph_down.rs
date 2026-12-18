@@ -699,6 +699,13 @@ fn update(mb: &mut Mailbox, account: Id, id: Id, folder: Id, server_folder: &str
     if drafted {
         m.draft = true;
     }
+    // A draft as its server has it: the Message-ID it goes with when sent there is the server's,
+    // which may not be the one it had here (Exchange gives a draft made from fields one of its
+    // own). The copy it files in Sent Items under an id of its own is found by it (#1175).
+    let theirs = there.message_id.trim().trim_start_matches('<').trim_end_matches('>');
+    if m.draft && there.draft == Some(true) && in_drafts && !theirs.is_empty() && m.message_id != theirs {
+        theirs.clone_into(&mut m.message_id);
+    }
     if changed_there || sent || drafted {
         // Changed elsewhere only: the server's version, fetched afresh.
         // (Its recipients and subject are the listing's now, and so is whether it left some out.
