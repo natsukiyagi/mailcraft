@@ -691,9 +691,18 @@ pub struct Message {
     /// server id, until the server's copy is listed and taken for it by its Message-ID
     /// ([`Message::sent_clear`]). No move into Sent Items goes up for it (Exchange files it there
     /// itself), and a listing of it as a draft outside Sent Items is not followed. Cleared once the
-    /// server says it is gone from a folder other than Sent Items. False for every other message.
+    /// server says it is gone from a folder other than Sent Items, or, when it says so before Sent
+    /// Items has listed it ([`Message::filing`]), once a listing has it. False for every other message.
     #[serde(skip_serializing_if = "is_false")]
     pub sent_here: bool,
+    /// A Microsoft account's draft sent here ([`Message::sent_here`]) that its server took out of
+    /// Drafts before Sent Items listed it (#1175): the removal is the server filing it, not a
+    /// deletion, and it is kept, where the server files it, for the listing to come. How many more
+    /// whole runs it waits for that listing (it, or its copy by Message-ID): a listing that has it
+    /// anywhere ends the wait; none in that time, and it goes as any message gone from the server
+    /// (deleted there meanwhile). Zero for every other message.
+    #[serde(skip_serializing_if = "is_zero_u8", deserialize_with = "crate::sync::lenient_or_default")]
+    pub filing: u8,
     /// An Exchange server account's message that the run it was handed to sends neither Signed nor
     /// Encrypted, as decided when the run was asked for (#2211): only such a message is kept here
     /// as what was sent once it has gone, whatever its account's settings are by the time the

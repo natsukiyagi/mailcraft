@@ -190,9 +190,16 @@ pub fn take_page(mb: &mut Mailbox, index: &mut ServerIndex, account: Id, page: &
     // The server's copies of messages being moved out of the account are not new mail.
     let mut moving_out: HashSet<String> =
         mb.messages.values().filter_map(|m| m.moving_out.as_ref().filter(|out| out.account == account).map(|out| out.id.clone())).collect();
+    // The account's Sent Items here, and the id its server knows it by: where a draft sent here
+    // waits for its listing once the server has taken it out of Drafts (#1175).
+    let sent_folder = mb.folder_of_kind(account, FolderKind::Sent);
+    let sent_on_server = sent_folder.and_then(|f| mb.folder(f)).and_then(|f| f.server.as_ref()).map(|s| s.id.clone()).filter(|id| !id.is_empty());
     if page.afresh {
         for m in mb.messages.values_mut() {
+            // (Not one waiting for its filing to be listed, #1175: a listing afresh begun before
+            // the server filed it does not have it yet. Its wait is bounded all the same, `sweep`.)
             if m.account == account
+                && m.filing == 0
                 && m.server.as_ref().is_some_and(|s| s.folder == page.folder && !s.gone)
                 && let Some(s) = std::sync::Arc::make_mut(m).server.as_mut()
             {
@@ -222,6 +229,24 @@ pub fn take_page(mb: &mut Mailbox, index: &mut ServerIndex, account: Id, page: &
             continue;
         };
         if let Ok(m) = mb.message_mut(m) {
+            // A draft sent here, in Sent Items here, gone from Drafts there before Sent Items has
+            // listed it: Exchange has taken it out of Drafts to file it, which is no deletion of
+            // it (#1175). It is kept, where the server files it, for that listing, which takes it
+            // as the message it is (by its id, or its copy by Message-ID) with what was fetched of
+            // it; a listing of it as a draft from before that is still not followed (`update`).
+            // How long it waits is bounded (`sweep`): one the server never lists, deleted there
+            // meanwhile, goes as any other.
+            if m.sent_here
+                && !in_sent
+                && sent_folder == Some(m.folder)
+                && let Some(filed) = sent_on_server.as_ref()
+                && let Some(s) = m.server.as_mut().filter(|s| s.folder == page.folder && !s.gone)
+            {
+                s.folder.clone_from(filed);
+                m.filing = FILING_RUNS;
+                down.changed += 1;
+                continue;
+            }
             // A draft sent here, gone from Drafts there: Exchange has filed it, and a listing of it
             // as a draft outside Sent Items is no longer one from before that (#1160).
             if m.sent_here && !in_sent {
@@ -315,6 +340,17 @@ pub fn take_page(mb: &mut Mailbox, index: &mut ServerIndex, account: Id, page: &
                 // only when the server says so (`update`), and is a draft again when moved back.
                 if sent_items {
                     message.draft = false;
+                    // The copy of a draft sent here that the server files under an id of its own:
+                    // the message sent, by its Message-ID, never a second one beside it (#1175).
+                    if let Some(mine) = awaiting_filing(mb, account, folder, &page.folder, &message) {
+                        if let Ok(m) = mb.message_mut(mine) {
+                            m.server = message.server.clone();
+                            (m.sent_here, m.filing) = (false, 0);
+                        }
+                        index.note(mb, account, &there.server.id, mine);
+                        down.changed += 1;
+                        continue;
+                    }
                     // The copy of a message kept here as sent: the server's id is put on it, and it
                     // stays the one message it was (its conversation, its place in the list).
                     if let Some(at) = sent_waiting.iter().position(|(id, _)| *id == message.message_id) {
@@ -488,6 +524,34 @@ pub(crate) fn new_message(folder: Id, server_folder: &str, there: &GraphMessage)
         sealed_listing: there.sealed_listing,
         ..Default::default()
     }
+}
+
+/// How many whole runs a draft sent here, taken out of Drafts by its server, waits for Sent Items
+/// to list it ([`Message::filing`], #1175): the run that read the removal, and two more. A server
+/// files a sent draft within moments; one never listed in that time was deleted there meanwhile.
+pub(crate) const FILING_RUNS: u8 = 3;
+
+/// The draft sent here, in Sent Items `sent` (its server's `sent_on_server`), whose copy the
+/// listing `listed` is, under an id the server gave the copy (#1175): one not yet listed in Sent
+/// Items, with the same Message-ID as the listing. Only by Message-ID, never by subject or
+/// recipients, which another message may share; without one on both sides, none. The first such.
+fn awaiting_filing(mb: &Mailbox, account: Id, sent: Id, sent_on_server: &str, listed: &Message) -> Option<Id> {
+    let theirs = listed.message_id.as_str();
+    let id = listed.server.as_ref().map(|s| s.id.as_str()).unwrap_or_default();
+    if theirs.is_empty() || id.is_empty() {
+        return None;
+    }
+    mb.messages
+        .values()
+        .filter(|m| {
+            m.account == account
+                && m.folder == sent
+                && !m.draft
+                && m.message_id == theirs
+                && m.server.as_ref().is_some_and(|s| !s.gone && s.id != id && (m.filing > 0 || (m.sent_here && s.folder != sent_on_server)))
+        })
+        .map(|m| m.id)
+        .min()
 }
 
 /// Bring a message this mailbox has in step with what the server says of it now. Whether
@@ -668,6 +732,11 @@ fn update(mb: &mut Mailbox, account: Id, id: Id, folder: Id, server_folder: &str
         if now.thread.is_empty() { (last.thread.clone(), last.thread_asked, last.thread_tries) } else { (now.thread.clone(), false, 0) };
     let read = now.read.or(last.read);
     m.server = Some(ServerMessage { folder: server_folder.to_string(), gone: false, size, thread, thread_asked, thread_tries, read, ..now.clone() });
+    // A draft sent here that waited for its filing to be listed (#1175): listed, it is a message
+    // as any other.
+    if m.filing > 0 {
+        (m.filing, m.sent_here) = (0, false);
+    }
     *m != before
 }
 
@@ -714,6 +783,20 @@ pub fn sweep(mb: &mut Mailbox, account: Id, since: Option<Timestamp>, down: &mut
             && let Some(server) = std::sync::Arc::make_mut(m).server.as_mut()
         {
             server.gone = false;
+        }
+    }
+    // A draft sent here that waits for Sent Items to list it (#1175): one whole run nearer to
+    // giving up on it. Never listed in that time, the server has deleted it: it goes too.
+    for m in mb.messages.values_mut() {
+        if m.account == account && m.filing > 0 {
+            let m = std::sync::Arc::make_mut(m);
+            m.filing = m.filing.min(FILING_RUNS).saturating_sub(1);
+            if m.filing == 0 {
+                m.sent_here = false;
+                if let Some(server) = m.server.as_mut() {
+                    server.gone = true;
+                }
+            }
         }
     }
     let before = mb.messages.len();
@@ -1201,6 +1284,10 @@ mod flag_tests;
 #[cfg(test)]
 #[path = "graph_sent_not_draft_tests.rs"]
 mod sent_not_draft_tests;
+
+#[cfg(test)]
+#[path = "graph_sent_filing_tests.rs"]
+mod sent_filing_tests;
 
 #[cfg(test)]
 mod tests {
