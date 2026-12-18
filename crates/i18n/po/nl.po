@@ -21308,6 +21308,11 @@ msgstr "De server heeft niet aangegeven wanneer andere personen bezet zijn"
 msgid "The server didn't say where your calendars or contacts are. Type the server's address."
 msgstr "De server zei niet waar uw agenda's of contactpersonen staan. Typ het adres van de server."
 
+#. what a command says
+#: crates/engine/src/cmd/calendar/smtp_answer.rs
+msgid "The server didn't say which meeting this is, so the answer can't be mailed to its organizer."
+msgstr ""
+
 #. interface
 #: crates/ui-egui/src/graph_fetch.rs
 #, fuzzy
@@ -27832,7 +27837,7 @@ msgid "the account has no user name or e-mail address to sign in with"
 msgstr "het account heeft geen gebruikersnaam of e-mailadres om mee aan te melden"
 
 #. what a command says
-#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
+#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar/smtp_answer.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
 #, fuzzy
 msgid "the account is gone"
 msgstr "het account is verdwenen"

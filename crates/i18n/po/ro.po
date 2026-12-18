@@ -21938,6 +21938,11 @@ msgstr "Serverul nu a spus când sunt ocupate alte persoane"
 msgid "The server didn't say where your calendars or contacts are. Type the server's address."
 msgstr "Serverul nu a spus unde sunt calendarele sau contactele dvs. Introduceți adresa serverului."
 
+#. what a command says
+#: crates/engine/src/cmd/calendar/smtp_answer.rs
+msgid "The server didn't say which meeting this is, so the answer can't be mailed to its organizer."
+msgstr ""
+
 #. interface
 #: crates/ui-egui/src/graph_fetch.rs
 #, fuzzy
@@ -28547,7 +28552,7 @@ msgid "the account has no user name or e-mail address to sign in with"
 msgstr "contul nu are nume de utilizator sau adresă de e-mail cu care să se conecteze"
 
 #. what a command says
-#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
+#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar/smtp_answer.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
 #, fuzzy
 msgid "the account is gone"
 msgstr "contul nu mai există"

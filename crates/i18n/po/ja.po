@@ -21872,6 +21872,11 @@ msgstr "サーバーから他のユーザーの空き時間情報が返されま
 msgid "The server didn't say where your calendars or contacts are. Type the server's address."
 msgstr "サーバーが予定表や連絡先の場所を示しませんでした。サーバーのアドレスを入力してください。"
 
+#. what a command says
+#: crates/engine/src/cmd/calendar/smtp_answer.rs
+msgid "The server didn't say which meeting this is, so the answer can't be mailed to its organizer."
+msgstr ""
+
 #. interface
 #: crates/ui-egui/src/graph_fetch.rs
 #, fuzzy
@@ -28424,7 +28429,7 @@ msgid "the account has no user name or e-mail address to sign in with"
 msgstr "アカウントにサインインに使えるユーザー名またはメール アドレスがありません"
 
 #. what a command says
-#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
+#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar/smtp_answer.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
 #, fuzzy
 msgid "the account is gone"
 msgstr "アカウントは存在しません"

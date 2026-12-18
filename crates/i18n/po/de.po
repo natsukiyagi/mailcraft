@@ -20794,6 +20794,11 @@ msgstr "Der Server hat nicht mitgeteilt, wann andere gebucht sind"
 msgid "The server didn't say where your calendars or contacts are. Type the server's address."
 msgstr "Der Server hat nicht gesagt, wo Ihre Kalender oder Kontakte liegen. Geben Sie die Adresse des Servers ein."
 
+#. what a command says
+#: crates/engine/src/cmd/calendar/smtp_answer.rs
+msgid "The server didn't say which meeting this is, so the answer can't be mailed to its organizer."
+msgstr ""
+
 #. interface
 #: crates/ui-egui/src/graph_fetch.rs
 #, fuzzy
@@ -27081,7 +27086,7 @@ msgid "the account has no user name or e-mail address to sign in with"
 msgstr "das Konto hat keinen Benutzernamen und keine E-Mail-Adresse für die Anmeldung"
 
 #. what a command says
-#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
+#: crates/engine/src/cmd/calendar/invitation.rs crates/engine/src/cmd/calendar/smtp_answer.rs crates/engine/src/cmd/calendar_opened.rs crates/engine/src/cmd/compose.rs crates/engine/src/cmd/react.rs crates/engine/src/cmd/unsubscribe.rs
 msgid "the account is gone"
 msgstr "das Konto ist nicht mehr vorhanden"
 

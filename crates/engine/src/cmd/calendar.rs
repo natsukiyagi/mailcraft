@@ -22,6 +22,9 @@ mod selection;
 pub mod share;
 #[cfg(test)]
 mod share_tests;
+mod smtp_answer;
+#[cfg(test)]
+mod smtp_answer_tests;
 
 pub use meeting::teams_refusal;
 pub(crate) use selection::days_gone;
@@ -1088,7 +1091,21 @@ fn respond(s: &mut Session, v: &Value) -> CmdResult {
         let (send, note) = (p::bool(v, "send") == Some(true), comment(v));
         // Another time proposed with the answer (`calendar.propose`): mail to the organizer.
         let proposal = meeting::proposed(s, v, before.response_options.allow_proposals, send, response)?;
-        match part(s, &before, v)? {
+        let part = part(s, &before, v)?;
+        // A personal Microsoft account's answer is mailed over SMTP (#2603): Microsoft bounces
+        // what its server sends for such an account. The server is told the answer without
+        // writing to anyone, and the organizer gets an iCalendar `REPLY` from the Outbox.
+        let mailed = if send && smtp_answer::answers_by_mail(s, id) {
+            let day = match part {
+                Part::One(day) => Some(day),
+                Part::Series => None,
+            };
+            Some(smtp_answer::answer(s, &before, day, response, &note, proposal.map(|(start, end, _)| (start, end)))?)
+        } else {
+            None
+        };
+        let by_server = send && mailed.is_none();
+        match part {
             Part::One(day) => {
                 if !happens_on(s, &before, day) {
                     return Err(failed!("the series doesn't happen on {date}", date = day.iso()));
@@ -1098,9 +1115,12 @@ fn respond(s: &mut Session, v: &Value) -> CmdResult {
                 if response == Response::Declined {
                     s.mailbox.event_mut(id)?.exceptions.push(day);
                 }
-                remote::note_occurrence_gone(s, &before, day, response, send, &note)?;
-                if let Some((_, _, time)) = proposal {
+                remote::note_occurrence_gone(s, &before, day, response, by_server, &note)?;
+                if let Some((_, _, time)) = proposal.filter(|_| by_server) {
                     remote::propose_with_answer(&mut s.mailbox, time);
+                }
+                if let Some(answer) = mailed {
+                    s.mailbox.add_message(answer)?;
                 }
                 return Ok(json!({"id": id, "occurrence": day.iso(), "response": response, "sent": send}));
             }
@@ -1119,9 +1139,12 @@ fn respond(s: &mut Session, v: &Value) -> CmdResult {
                 e.show_as = if response == Response::Tentative { ShowAs::Tentative } else { ShowAs::Busy };
             }
         }
-        remote::note_responded(&mut s.mailbox, &before, response, send, &note)?;
-        if let Some((_, _, time)) = proposal {
+        remote::note_responded(&mut s.mailbox, &before, response, by_server, &note)?;
+        if let Some((_, _, time)) = proposal.filter(|_| by_server) {
             remote::propose_with_answer(&mut s.mailbox, time);
+        }
+        if let Some(answer) = mailed {
+            s.mailbox.add_message(answer)?;
         }
         return Ok(json!({"id": id, "response": response, "sent": send}));
     }

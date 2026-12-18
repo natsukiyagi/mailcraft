@@ -266,8 +266,9 @@ fn with_uid<'a>(s: &'a Session, uid: &str, account: Id, dav: bool) -> Vec<&'a Ev
     }
     // (Not a copy of somebody's calendar on the web: it isn't the owner's meeting, has no organizer
     // and is replaced at its next refresh.)
-    let same =
-        |event: &&Arc<Event>| event.uid.trim().eq_ignore_ascii_case(uid) && !s.mailbox.calendar(event.calendar).is_some_and(|c| c.is_subscribed());
+    let same = |event: &&Arc<Event>| {
+        super::smtp_answer::same_meeting(&event.uid, uid) && !s.mailbox.calendar(event.calendar).is_some_and(|c| c.is_subscribed())
+    };
     let mut found: Vec<&Event> =
         s.mailbox.events.values().filter(same).map(Arc::as_ref).filter(|event| of_dav(s, event) == dav).take(1_000).collect();
     found
@@ -1008,8 +1009,25 @@ pub(super) fn respond(s: &mut Session, v: &Value) -> CmdResult {
         )),
         _ => None,
     };
-    if let Some((id, through)) = through {
+    if let Some((id, mut through)) = through {
+        // A personal Microsoft account's answer is mailed over SMTP (#2603): Microsoft bounces
+        // what its server sends for such an account, answers too. The server takes the answer
+        // without writing to anyone, and the organizer gets the `REPLY` from the Outbox, with
+        // the invitation's own `UID` and `RECURRENCE-ID`.
+        let mailed = if send && super::smtp_answer::answers_by_mail(s, id) {
+            let owner = super::smtp_answer::owner(s, id)?;
+            let allowed = s.mailbox.event(id).is_some_and(|have| have.response_options.allow_proposals);
+            let proposal = super::meeting::proposed(s, v, allowed, send, response)?.map(|(start, end, _)| (start, end));
+            through["send"] = json!(false);
+            through["propose"] = Value::Null;
+            Some(reply_message(s, &invitation, &owner, response, &note, proposal)?)
+        } else {
+            None
+        };
         super::respond(s, &through)?;
+        if let Some(reply) = mailed {
+            s.mailbox.add_message(reply)?;
+        }
         note_answer(s, invitation.message, response);
         let deleted = file_away(s, invitation.message);
         return Ok(json!({"message": invitation.message, "event": id, "response": response, "sent": send, "onServer": true, "deleted": deleted}));
@@ -1146,8 +1164,28 @@ fn reply_message(
     note: &str,
     proposed: Option<(DateTime, DateTime)>,
 ) -> Result<Message, CmdError> {
-    let organizer =
-        invitation.event.organizer.clone().filter(|who| who.is_valid()).ok_or_else(|| fail("The invitation doesn't say who to answer."))?;
+    let instance = invitation.instance.as_ref().map(|(written, _)| written.as_str());
+    answer_message(s, &invitation.event, instance, Some(invitation.message), owner, response, note, proposed)
+}
+
+/// The answer to the meeting `event` as mail for its organizer ([`reply_message`]): `instance`
+/// is one occurrence's `RECURRENCE-ID` as it is to be written, `original` the invitation that is
+/// answered, when there is one, which the answer is a reply to.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn answer_message(
+    s: &Session,
+    event: &Event,
+    instance: Option<&str>,
+    original: Option<Id>,
+    owner: &mailcraft_model::Account,
+    response: Response,
+    note: &str,
+    proposed: Option<(DateTime, DateTime)>,
+) -> Result<Message, CmdError> {
+    let organizer = event.organizer.clone().filter(|who| who.is_valid()).ok_or_else(|| fail("The invitation doesn't say who to answer."))?;
+    if event.uid.trim().is_empty() {
+        return Err(fail("This invitation doesn't say which meeting it is about, so it can't be answered."));
+    }
     if owner.kind == mailcraft_model::AccountKind::Unknown {
         return Err(super::super::account::added_by_newer(
             owner,
@@ -1158,7 +1196,8 @@ fn reply_message(
         return Err(fail("This account has no mail server to send the answer through."));
     }
     let outbox = s.mailbox.folder_of_kind(owner.id, FolderKind::Outbox).ok_or_else(|| fail("this account has no Outbox folder"))?;
-    let original = s.mailbox.message(invitation.message);
+    let seed = original.unwrap_or(event.id);
+    let original = original.and_then(|id| s.mailbox.message(id));
     // In the interface language: the organizer reads what the owner's program wrote.
     let lang = s.interface_language;
     let (verb, word) = match response {
@@ -1167,7 +1206,6 @@ fn reply_message(
         _ => (lang.t("Declined: {title}"), lang.t("{name} has declined this meeting.")),
     };
     // Only who answers, and what: the organizer knows the rest.
-    let event = &invitation.event;
     // (With another time proposed, the answer is a counter-proposal: the meeting at that time.)
     let (start, end, all_day) = match proposed {
         Some((start, end)) => (start, end, false),
@@ -1193,12 +1231,14 @@ fn reply_message(
     let method = if proposed.is_some() { "COUNTER" } else { "REPLY" };
     let mut ics = mailcraft_ical::write_in(&[&answer], &[], &WriteOptions { method: method.into(), now }, Some(s.zone()));
     // One occurrence of a series is named as the invitation named it.
-    if let Some((written, _)) = &invitation.instance
+    if let Some(written) = instance
         && written.len() <= 16
         && written.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'T' | b'Z'))
         && let Some(at) = ics.find("\r\nUID:").and_then(|uid| line_end(&ics, uid + 2))
     {
-        ics.insert_str(at, &format!("\r\nRECURRENCE-ID:{written}"));
+        // (A day alone is a date, which says so: RFC 5545 §3.3.4.)
+        let kind = if written.len() == 8 && written.bytes().all(|b| b.is_ascii_digit()) { ";VALUE=DATE" } else { "" };
+        ics.insert_str(at, &format!("\r\nRECURRENCE-ID{kind}:{written}"));
     }
     let title: String = event.title.chars().filter(|c| !c.is_control()).take(200).collect();
     let name = if owner.name.trim().is_empty() { owner.email.trim() } else { owner.name.trim() };
@@ -1220,7 +1260,7 @@ fn reply_message(
     Ok(Message {
         account: owner.id,
         folder: outbox,
-        message_id: mailcraft_mime::new_message_id(domain, now, s.rev().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ invitation.message.rotate_left(17)),
+        message_id: mailcraft_mime::new_message_id(domain, now, s.rev().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed.rotate_left(17)),
         in_reply_to: original.map(|m| m.message_id.clone()).unwrap_or_default(),
         references: original.map(|m| m.message_id.clone()).into_iter().filter(|id| !id.is_empty()).collect(),
         from: owner.address(),
