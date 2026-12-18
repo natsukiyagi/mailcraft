@@ -141,13 +141,23 @@ fn an_answer_lost_after_the_message_is_held_as_may_have_gone() {
     assert!(server.state().sent.is_empty());
 }
 
+/// The one answer of a run whose server refused message `id` for now (#2855): it waits, nothing was
+/// handed over, and the server's words come back for the owner to be told.
+fn refused_for_now(all: &GraphMailResult, id: u64) -> String {
+    let done = only(all);
+    assert_eq!((done.message, &done.outcome), (id, &SendOutcome::Waits), "{done:?}");
+    assert!(!done.refused_for_now.is_empty(), "the server's words come back: {done:?} {:?}", all.errors);
+    done.refused_for_now
+}
+
 /// I4: "later" (4xx) waits; a server that can't be reached leaves everything waiting.
 #[test]
 fn a_server_that_says_later_or_cant_be_reached_leaves_it_waiting() {
     let server = StandIn::start().unwrap();
     let smtp = Fake::smtp(SmtpWorld { after_data: "451 4.3.0 try again later".into(), ..world() });
     let all = run(&server, Some(&route(&smtp)), vec![up(message(5), "")]);
-    assert!(all.sent.is_empty(), "{:?}", all.sent);
+    assert!(refused_for_now(&all, 5).contains("451 4.3.0 try again later"), "{:?}", all.sent);
+    assert!(smtp.world().delivered.is_empty());
     // Nobody listening.
     let port = { std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port() };
     let gone = SmtpRoute::at(&account(), SMTP_TOKEN, Server { host: "127.0.0.1".into(), port, security: Security::None });
@@ -348,10 +358,10 @@ fn an_answer_after_the_message_that_makes_no_sense_holds_it_as_may_have_gone() {
         let all = run(&server, Some(&route(&smtp)), vec![up(message(5), "")]);
         assert_eq!(only(&all).outcome, SendOutcome::Held { lost: true, why: String::new() }, "{odd}: {:?}", all.errors);
     }
-    // A 4xx after it: refused, known not to have gone, and tried again next run.
+    // A 4xx after it: refused, known not to have gone, and tried again next run, with why.
     let smtp = Fake::smtp(SmtpWorld { after_data: "451 4.3.0 try again later".into(), ..world() });
     let all = run(&server, Some(&route(&smtp)), vec![up(message(6), "")]);
-    assert!(all.sent.is_empty(), "{:?}", all.sent);
+    assert!(refused_for_now(&all, 6).contains("451 4.3.0"), "{:?}", all.sent);
 }
 
 /// I7: Drafts answering with something that can't be read is no "not there": the message whose
@@ -374,4 +384,40 @@ fn a_draft_lookup_that_cant_be_read_leaves_the_message_waiting() {
             assert!(errors.iter().any(|e| e.contains("its draft on the server couldn't be found")), "{answer}: {errors:?}");
         }
     }
+}
+
+/// #2855: Outlook.com refusing for now (451 to the sender, 452 to a recipient, a 530 in the middle
+/// of the session) leaves each message waiting, untried by Graph and not held, with the server's
+/// words to tell the owner; and the session goes on to the next message.
+#[test]
+fn a_refusal_for_now_waits_and_brings_back_the_servers_words() {
+    let server = StandIn::start().unwrap();
+    for (world, said) in [
+        (SmtpWorld { on_mail: "451 4.7.500 Server busy. Please try again later.".into(), ..world() }, "451 4.7.500 Server busy"),
+        (SmtpWorld { on_rcpt: "452 4.5.3 Too many recipients".into(), ..world() }, "452 4.5.3 Too many recipients"),
+        (SmtpWorld { on_mail: "530 5.7.57 Client not authenticated to send mail".into(), ..world() }, "530 5.7.57"),
+        (SmtpWorld { after_data: "452 4.3.1 Insufficient system storage".into(), ..world() }, "452 4.3.1"),
+    ] {
+        let smtp = Fake::smtp(world);
+        let all = run(&server, Some(&route(&smtp)), vec![up(message(5), ""), up(message(6), "")]);
+        assert_eq!(all.sent.len(), 2, "{said}: both were tried {:?} {:?}", all.sent, all.errors);
+        for done in &all.sent {
+            assert_eq!(done.outcome, SendOutcome::Waits, "{said}: {done:?}");
+            assert!(done.refused_for_now.contains(said), "{said}: {done:?}");
+            assert!(!done.refused_for_now.contains(SMTP_TOKEN), "{said}: no token in it");
+        }
+        assert!(smtp.world().delivered.is_empty(), "{said}: nothing went");
+        assert!(server.state().sent.is_empty(), "{said}: never through Graph");
+    }
+}
+
+/// #2855: a server that writes the token back in its refusal for now never has it shown.
+#[test]
+fn a_refusal_for_now_never_carries_the_token() {
+    let server = StandIn::start().unwrap();
+    let smtp = Fake::smtp(SmtpWorld { on_mail: format!("451 4.4.0 temporary trouble with {SMTP_TOKEN}"), ..world() });
+    let all = run(&server, Some(&route(&smtp)), vec![up(message(5), "")]);
+    let why = refused_for_now(&all, 5);
+    assert!(why.contains("451 4.4.0") && !why.contains(SMTP_TOKEN), "{why}");
+    assert!(all.errors.iter().all(|e| !e.contains(SMTP_TOKEN)), "{:?}", all.errors);
 }

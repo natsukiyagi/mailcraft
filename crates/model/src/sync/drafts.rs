@@ -342,6 +342,11 @@ pub struct DraftDone {
 /// Most messages one Graph run sends; more go with the next.
 pub const MAX_SENDS: usize = 100;
 
+/// After how many runs in a row whose server refused a message for now (a 4xx, #2855) the owner is
+/// told plainly that the refusal goes on: it still waits and is tried again with each run, and
+/// something on the server's side, or the account's, likely needs putting right.
+pub const REFUSED_FOR_NOW_TRIES: u8 = 5;
+
 /// A message of the Outbox to send (R3.4.2, S27): as the draft the server has (brought up to date
 /// first) when it was saved as one, else with `sendMail` as MIME. A Microsoft message that asks
 /// for a delivery receipt and was never saved as a draft is still handed over as MIME; the send
@@ -423,4 +428,10 @@ pub struct SendDone {
     /// (#30 part 7), whatever became of the rest: a send again gives them nothing more.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blind_sent: Vec<String>,
+    /// For one that waits ([`SendOutcome::Waits`]) because its server refused it for now (a 4xx,
+    /// or a 530 in the middle of a session, #2855): the server's words, tidied and with no secret
+    /// in them. It is tried again with the next run; the owner is told why it hasn't gone yet.
+    /// Empty when it waits untried, or for any other outcome.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub refused_for_now: String,
 }

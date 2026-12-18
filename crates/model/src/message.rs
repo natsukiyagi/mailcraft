@@ -627,6 +627,17 @@ pub struct Message {
     /// what to check. It isn't sent again until the owner says so. Empty for every other message.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub held: String,
+    /// For a message waiting in an Outbox that its server refused for now at the last try (a 4xx,
+    /// or a 530 in the middle of a session, #2855): the server's words, tidied, with no secret in
+    /// them. It still waits and is tried again with each run; this says why it hasn't gone yet.
+    /// Cleared once it goes or is held. Empty for every other message.
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "crate::sync::lenient_or_default")]
+    pub refused_for_now: String,
+    /// How many runs in a row its server refused it for now ([`Message::refused_for_now`]), up to
+    /// 255: from [`crate::sync::REFUSED_FOR_NOW_TRIES`] on the owner is told plainly that the
+    /// refusal goes on. 0 for every other message.
+    #[serde(skip_serializing_if = "is_zero_u8", deserialize_with = "crate::sync::lenient_or_default")]
+    pub refused_for_now_tries: u8,
     /// Send later (#950): for a message in an Outbox, the time (seconds since 1970) before which
     /// it is not sent. It is due once the clock says that time or a later one, judged at each run
     /// ([`Message::waits_until`]); there is no timer that decides. `None` for mail that goes at

@@ -14,9 +14,10 @@
 //! Never twice, never through Graph: an answer lost once the message was handed over holds it,
 //! "may have been sent"; a refusal for good (5xx), a sign-in the server refuses (SMTP AUTH turned
 //! off for the account) and a message that can't go as it is hold it with why; a server that says
-//! "later" (4xx) or can't be reached leaves it waiting for the next run. A draft the server has of
-//! it (a reply or a forward made there) is taken away through Graph once the message has gone, and
-//! only then. Outlook.com files what it sends in Sent Items itself: nothing is uploaded. No
+//! "later" (4xx) or can't be reached leaves it waiting for the next run, and a message the server
+//! refused for now carries the server's words back, for the owner to be told (#2855). A draft the
+//! server has of it (a reply or a forward made there) is taken away through Graph once the message
+//! has gone, and only then. Outlook.com files what it sends in Sent Items itself: nothing is uploaded. No
 //! subject, address or id goes into a log line; the token never does.
 
 use mailcraft_model::sync::{MAX_SENDS, SMTP_SENDING_OFF, SendDone, SendOutcome, SendUp};
@@ -160,7 +161,15 @@ pub(super) fn sends(
                 let fatal = e.is_fatal();
                 done.outcome = outcome_of(&smtp, account, &e);
                 log::info!("graph sending over SMTP: a message didn't go ({})", kind_of(&done.outcome));
-                if done.outcome != SendOutcome::Waits || !done.blind_sent.is_empty() {
+                // Refused for now (a 4xx, or a 530 in the middle of the session): it waits and is
+                // tried again next run, and the owner is told the server's words (#2855), as an
+                // IMAP account is. (Never in the log: they may name an address.)
+                if done.outcome == SendOutcome::Waits
+                    && let NetError::Proto(ProtoError::Rejected(_)) = &e
+                {
+                    done.refused_for_now = e.said().to_string();
+                }
+                if done.outcome != SendOutcome::Waits || !done.blind_sent.is_empty() || !done.refused_for_now.is_empty() {
                     out.push(done);
                 }
                 // The connection is gone: the rest waits for the next run.
@@ -211,7 +220,7 @@ fn kind_of(outcome: &SendOutcome) -> &'static str {
 }
 
 fn done(message: mailcraft_model::Id, outcome: SendOutcome) -> SendDone {
-    SendDone { message, outcome, draft: None, draft_left: String::new(), blind_sent: Vec::new() }
+    SendDone { message, outcome, ..SendDone::default() }
 }
 
 /// Why `message` can't go as it is, when it can't: only part of it here, or to be Digitally signed

@@ -67,9 +67,8 @@ pub(crate) fn bounded_up(result: &mut EwsMailResult) {
         *done = SendDone {
             message: done.message,
             outcome: SendOutcome::Held { lost: true, why: String::new() },
-            draft: None,
-            draft_left: String::new(),
             blind_sent: std::mem::take(&mut done.blind_sent),
+            ..SendDone::default()
         };
     }
 }

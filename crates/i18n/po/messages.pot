@@ -163,6 +163,11 @@ msgstr ""
 msgid "'{subject}' stays where it was moved: it is Digitally signed or Encrypted, and its copy in the mailbox it came from was removed while the copy it was first moved out of keeps the bytes it came as. Move it back to put it there again."
 msgstr ""
 
+#. what a command says
+#: crates/engine/src/cmd/graph_send.rs
+msgid "'{subject}' still isn't sent: the server keeps refusing it for now ({why}). It stays in the Outbox and is tried again with each Send/Receive; if this goes on, ask your mail provider why."
+msgstr ""
+
 #. android, interface
 #: apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/CalendarEditor.kt apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/CalendarScreen.kt apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/CalendarSpeech.kt apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/CalendarWeek.kt apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/TodayScreen.kt crates/ui-egui/src/calendar_view.rs
 msgid "(No title)"
@@ -4137,6 +4142,11 @@ msgstr ""
 #. why a mail server couldn't be used
 #: crates/net/src/sync.rs
 msgid "Couldn't send \"{subject}\": {error}"
+msgstr ""
+
+#. what a command says
+#: crates/engine/src/cmd/graph_send.rs
+msgid "Couldn't send '{subject}' yet: {why}. It waits in the Outbox and is tried again with the next Send/Receive."
 msgstr ""
 
 #. what a command says, why a mail server couldn't be used
@@ -11026,6 +11036,11 @@ msgstr ""
 #. android, interface
 #: apps/mailcraft-android/app/src/main/kotlin/work/mailcraft/android/PersonPlaces.kt crates/ui-egui/src/people_view.rs
 msgid "Not sent yet"
+msgstr ""
+
+#. interface
+#: crates/ui-egui/src/reading.rs
+msgid "Not sent yet:"
 msgstr ""
 
 #. interface
@@ -18194,6 +18209,11 @@ msgstr ""
 msgid "The server is busy. Try again in a few minutes."
 msgstr ""
 
+#. interface
+#: crates/ui-egui/src/reading.rs
+msgid "The server keeps refusing it for now ({why}). It is tried again with each Send/Receive; if this goes on, ask your mail provider why."
+msgstr ""
+
 #. what a command says
 #: crates/engine/src/cmd/ews_mail.rs
 msgid "The server no longer has the online archive: changes made in it that hadn't reached the server are lost"
@@ -18228,6 +18248,11 @@ msgstr ""
 #. interface
 #: crates/ui-egui/src/account_setup/exchange.rs
 msgid "The server or the organisation wouldn't give its settings. Ask your administrator for the server's address and type it in Server settings."
+msgstr ""
+
+#. interface
+#: crates/ui-egui/src/reading.rs
+msgid "The server refused it for now ({why}). It is tried again with the next Send/Receive."
 msgstr ""
 
 #. interface

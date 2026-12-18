@@ -494,6 +494,11 @@ pub(crate) struct SmtpWorld {
     pub(crate) hang_up_after_data: bool,
     /// Hang up on MAIL FROM, before any of the message is asked for.
     pub(crate) hang_up_on_mail: bool,
+    /// What to answer MAIL FROM instead of taking it (`451 …`, or a `530 …` in the middle of a
+    /// session); empty takes it.
+    pub(crate) on_mail: String,
+    /// What to answer every RCPT TO instead of taking it (`452 …`); empty takes it.
+    pub(crate) on_rcpt: String,
     pub(crate) delivered: Vec<Delivery>,
     /// Every line received (not the messages).
     pub(crate) log: Vec<String>,
@@ -1425,6 +1430,8 @@ fn serve_smtp(stream: TcpStream, shared: Arc<Mutex<SmtpWorld>>) {
             }
             if ((world.auth && !world.auth_optional) || !world.token.is_empty()) && !signed_in {
                 "530 5.7.0 sign in first".to_string()
+            } else if !world.on_mail.is_empty() {
+                world.on_mail.clone()
             } else {
                 from = path(&line);
                 recipients.clear();
@@ -1436,6 +1443,8 @@ fn serve_smtp(stream: TcpStream, shared: Arc<Mutex<SmtpWorld>>) {
                 "554 5.7.1 <Relay access denied>".to_string()
             } else if world.refuse.contains(&address) {
                 "550 5.1.1 no such user".to_string()
+            } else if !world.on_rcpt.is_empty() {
+                world.on_rcpt.clone()
             } else {
                 recipients.push(address);
                 "250 ok".to_string()

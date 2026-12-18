@@ -954,13 +954,8 @@ fn send_recording_at(base: &str, token: &str, message: &Message, options: &SendO
             }
         } else {
             // The others are not filed: made a draft, marked to go without a copy, and sent.
-            let mut done = mailcraft_model::sync::SendDone {
-                message: message.id,
-                outcome: mailcraft_model::sync::SendOutcome::Waits,
-                draft: None,
-                draft_left: String::new(),
-                blind_sent: Vec::new(),
-            };
+            let mut done =
+                mailcraft_model::sync::SendDone { message: message.id, outcome: mailcraft_model::sync::SendOutcome::Waits, ..Default::default() };
             mail::send_unfiled(&graph, body, message_id, message.delivery_receipt, &mut done)?;
             match done.outcome {
                 mailcraft_model::sync::SendOutcome::Sent => {}

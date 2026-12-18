@@ -585,6 +585,8 @@ fn message() -> impl Strategy<Value = Message> {
             rules_waiting: None,
             server_draft: None,
             held: String::new(),
+            refused_for_now: String::new(),
+            refused_for_now_tries: 0,
             send_at: None,
             sending: false,
             sign: None,

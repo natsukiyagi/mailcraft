@@ -222,7 +222,7 @@ fn each_send_the_answer_accounts_for_loses_its_mark() {
         send_done(
             &mut s.mailbox,
             account,
-            &SendDone { message, outcome, draft: None, draft_left: String::new(), blind_sent: Vec::new() },
+            &SendDone { message, outcome, draft: None, draft_left: String::new(), blind_sent: Vec::new(), ..Default::default() },
             lang,
             &mut said,
         );
@@ -243,6 +243,7 @@ fn a_lost_answer_says_to_look_in_sent_items() {
         draft: None,
         draft_left: String::new(),
         blind_sent: Vec::new(),
+        ..Default::default()
     };
     let mut said = Vec::new();
     assert!(send_done(&mut s.mailbox, account, &done, mailcraft_i18n::Lang::default(), &mut said));
@@ -275,6 +276,7 @@ fn a_held_answer_for_the_servers_own_mail_doesnt_make_it_the_owners() {
         draft: None,
         draft_left: String::new(),
         blind_sent: Vec::new(),
+        ..Default::default()
     };
     let mut said = Vec::new();
     send_done(&mut s.mailbox, account, &done, mailcraft_i18n::Lang::default(), &mut said);
@@ -354,4 +356,68 @@ fn send_again_keeps_holding_a_message_whose_kept_bytes_cant_be_read() {
     s.content_source = Some(std::sync::Arc::new(Unreadable));
     assert!(s.run("mail.sendAgain", &json!({"id": id})).is_err());
     assert_eq!(s.mailbox.message(id).unwrap().held, "held");
+}
+
+/// #2855: a message Outlook.com's server refused for now waits in the Outbox, is offered again, and
+/// the owner is told the server's words, on the run and on the message; when it keeps coming that is
+/// said plainly; once it goes, what was said of it is let go of.
+#[test]
+fn a_refusal_for_now_is_said_and_the_message_still_waits() {
+    let (mut s, account, outbox) = setup();
+    let id = queued(&mut s, account, outbox, "Rota", None);
+    let why = "the server said: 451 4.7.500 Server busy. Please try again later.";
+    let done = SendDone { message: id, outcome: SendOutcome::Waits, refused_for_now: why.into(), ..SendDone::default() };
+    let mut said = Vec::new();
+    assert!(send_done(&mut s.mailbox, account, &done, mailcraft_i18n::Lang::default(), &mut said));
+    assert_eq!(
+        said,
+        [
+            "Couldn't send 'Rota' yet: the server said: 451 4.7.500 Server busy. Please try again later. It waits in the Outbox and is tried again with the next Send/Receive."
+        ]
+    );
+    let m = s.mailbox.message(id).unwrap();
+    assert!(m.held.is_empty(), "not held: it is tried again");
+    assert_eq!((m.refused_for_now.as_str(), m.refused_for_now_tries), (why, 1));
+    assert_eq!(waiting(&s, account), 1);
+    assert_eq!(subjects(&s, account), ["Rota"], "offered to the next run");
+    // It keeps coming: from the fifth run in a row it is said plainly, and it still waits.
+    for _ in 2..mailcraft_model::sync::REFUSED_FOR_NOW_TRIES {
+        send_done(&mut s.mailbox, account, &done, mailcraft_i18n::Lang::default(), &mut Vec::new());
+    }
+    let mut said = Vec::new();
+    send_done(&mut s.mailbox, account, &done, mailcraft_i18n::Lang::default(), &mut said);
+    assert_eq!(said.len(), 1);
+    assert!(said[0].starts_with("'Rota' still isn't sent: the server keeps refusing it for now (the server said: 451 4.7.500"), "{said:?}");
+    assert!(said[0].contains("ask your mail provider"), "{said:?}");
+    assert_eq!(s.mailbox.message(id).unwrap().refused_for_now_tries, mailcraft_model::sync::REFUSED_FOR_NOW_TRIES);
+    assert_eq!(subjects(&s, account), ["Rota"], "still offered");
+    // Kept with the mailbox.
+    let saved = serde_json::to_value(s.mailbox.message(id).unwrap()).unwrap();
+    assert_eq!(saved["refusedForNow"], why);
+    // A run that didn't try it says nothing more and leaves it as it was.
+    let untried = SendDone { message: id, outcome: SendOutcome::Waits, ..SendDone::default() };
+    let mut said = Vec::new();
+    send_done(&mut s.mailbox, account, &untried, mailcraft_i18n::Lang::default(), &mut said);
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(s.mailbox.message(id).unwrap().refused_for_now, why);
+    // Refused for good later: held with why, and the refusal for now is let go of.
+    let held =
+        SendDone { message: id, outcome: SendOutcome::Held { lost: false, why: "the server said: 550 5.7.1 no".into() }, ..SendDone::default() };
+    send_done(&mut s.mailbox, account, &held, mailcraft_i18n::Lang::default(), &mut Vec::new());
+    let m = s.mailbox.message(id).unwrap();
+    assert!(!m.held.is_empty() && m.refused_for_now.is_empty() && m.refused_for_now_tries == 0, "{m:?}");
+}
+
+/// #2855: the server's words are kept to a size and without control characters, whatever it wrote.
+#[test]
+fn a_refusal_for_now_is_kept_tidy() {
+    let (mut s, account, outbox) = setup();
+    let id = queued(&mut s, account, outbox, "Rota", None);
+    let why = format!("451 busy\r\nX-Evil: yes\u{0}{}", "é".repeat(2000));
+    let done = SendDone { message: id, outcome: SendOutcome::Waits, refused_for_now: why, ..SendDone::default() };
+    let mut said = Vec::new();
+    send_done(&mut s.mailbox, account, &done, mailcraft_i18n::Lang::default(), &mut said);
+    let kept = &s.mailbox.message(id).unwrap().refused_for_now;
+    assert!(kept.starts_with("451 busyX-Evil: yes") && kept.chars().count() <= 300, "{kept}");
+    assert!(!kept.chars().any(char::is_control) && !said[0].contains('\n'));
 }

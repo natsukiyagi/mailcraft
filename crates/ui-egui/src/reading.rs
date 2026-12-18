@@ -301,6 +301,32 @@ pub fn show_message(app: &mut MailApp, ui: &mut Ui, m: &Arc<Message>, place: Pla
             });
         });
     }
+    // Waiting in the Outbox after its server refused it for now (#2855): why it hasn't gone yet.
+    // It is tried again with the next Send/Receive, so there is nothing to press.
+    if m.held.is_empty() && !m.refused_for_now.is_empty() {
+        let t = Tokens::get(ui.ctx());
+        let said = if m.refused_for_now_tries >= mailcraft_model::sync::REFUSED_FOR_NOW_TRIES {
+            crate::i18n::fmt(
+                tl!(
+                    "The server keeps refusing it for now ({why}). It is tried again with each Send/Receive; if this goes on, ask your mail provider why."
+                ),
+                &[("why", &m.refused_for_now)],
+            )
+        } else {
+            crate::i18n::fmt(
+                tl!("The server refused it for now ({why}). It is tried again with the next Send/Receive."),
+                &[("why", &m.refused_for_now)],
+            )
+        };
+        egui::Frame::NONE.fill(t.ribbon).inner_margin(egui::Margin { left: 20, right: 20, top: 6, bottom: 6 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(egui::RichText::new(tl!("Not sent yet:")).font(crate::theme::regular(12.0)).strong().color(t.text));
+                ui.label(egui::RichText::new(said).font(crate::theme::regular(12.0)).color(t.text_dim));
+            });
+        });
+    }
     // The body gets the part of the pane that can be seen, whatever was laid out above it: a
     // header too wide for a narrow pane must not make the text run out of sight with it.
     let room = ui.available_rect_before_wrap().intersect(ui.clip_rect());

@@ -20,7 +20,7 @@
 //! ([`GraphMailRequest::send_by_smtp`](mailcraft_model::sync::GraphMailRequest::send_by_smtp)), and
 //! each message goes as its own MIME, the draft the server has of it taken away once it has gone.
 
-use mailcraft_model::sync::{MAX_SENDS, SEND_AS_DENIED, SMTP_SENDING_OFF, SendDone, SendOutcome, SendUp};
+use mailcraft_model::sync::{MAX_SENDS, REFUSED_FOR_NOW_TRIES, SEND_AS_DENIED, SMTP_SENDING_OFF, SendDone, SendOutcome, SendUp};
 use mailcraft_model::{FolderKind, Id, Mailbox, Queued};
 use serde_json::{Value, json};
 
@@ -282,7 +282,13 @@ pub fn send_done_at(
     if !done.blind_sent.is_empty() {
         changed |= note_blind_sent(mb, account, done.message, &done.blind_sent);
     }
+    // Whatever else became of it, what a server refused for now is no longer why it waits once it
+    // has gone or is held (#2855).
+    if !matches!(done.outcome, SendOutcome::Waits) && mb.message(done.message).is_some_and(|m| m.account == account) {
+        changed |= forget_refused_for_now(mb, done.message);
+    }
     let Some(m) = mb.message(done.message).filter(|m| m.account == account) else { return changed };
+    let refused_before = m.refused_for_now_tries;
     let kind = mb.account(account).map(|a| a.kind);
     let server = if kind == Some(mailcraft_model::AccountKind::Microsoft) { "Microsoft" } else { "the server" };
     // A JMAP account's copy is filed in Sent (in Drafts where there is none) marked as a draft
@@ -300,6 +306,30 @@ pub fn send_done_at(
         mailcraft_i18n::fmt(lang.t("Couldn't send '{subject}': {why}. It is held in the Outbox."), &[("subject", &subject), ("why", why)])
     };
     match &done.outcome {
+        // Refused for now (a 4xx, or a 530 in the middle of a session, #2855): it still waits and is
+        // tried again with the next run, and the owner is told why it hasn't gone, on the run and
+        // on the message. When the refusal keeps coming, that is said plainly.
+        SendOutcome::Waits if !done.refused_for_now.is_empty() => {
+            let why: String = done.refused_for_now.chars().filter(|c| !c.is_control()).take(MAX_REFUSED_FOR_NOW).collect();
+            let tries = refused_before.saturating_add(1);
+            // (Its own full stop is the sentence's: never two.)
+            let said_why = why.trim_end().trim_end_matches('.');
+            said.push(if tries >= REFUSED_FOR_NOW_TRIES {
+                mailcraft_i18n::fmt(
+                    lang.t("'{subject}' still isn't sent: the server keeps refusing it for now ({why}). It stays in the Outbox and is tried again with each Send/Receive; if this goes on, ask your mail provider why."),
+                    &[("subject", &subject), ("why", said_why)],
+                )
+            } else {
+                mailcraft_i18n::fmt(
+                    lang.t("Couldn't send '{subject}' yet: {why}. It waits in the Outbox and is tried again with the next Send/Receive."),
+                    &[("subject", &subject), ("why", said_why)],
+                )
+            });
+            if let Ok(m) = mb.message_mut(done.message) {
+                (m.refused_for_now, m.refused_for_now_tries) = (why, tries);
+            }
+            true
+        }
         SendOutcome::Waits => changed,
         // Gone: the server files it in Sent Items, and that copy comes down. What it answers or
         // forwards is marked so now (#154).
@@ -434,6 +464,21 @@ pub fn send_done_at(
             true
         }
     }
+}
+
+/// The most of a server's words kept on a message refused for now (#2855).
+const MAX_REFUSED_FOR_NOW: usize = 300;
+
+/// Let go of what a server refused message `id` for now (#2855): it went, or is held, or the owner
+/// sends it again. Whether anything changed.
+pub(crate) fn forget_refused_for_now(mb: &mut Mailbox, id: Id) -> bool {
+    if mb.message(id).is_some_and(|m| !m.refused_for_now.is_empty() || m.refused_for_now_tries != 0)
+        && let Ok(m) = mb.message_mut(id)
+    {
+        (m.refused_for_now, m.refused_for_now_tries) = (String::new(), 0);
+        return true;
+    }
+    false
 }
 
 /// The Sent Items of a Microsoft account's message `id` that was just sent as the draft its server
@@ -684,13 +729,7 @@ fn hold_sends(s: &mut Session, v: &Value) -> CmdResult {
     let waiting: Vec<Id> = s.mailbox.messages_in(outbox).filter(|m| m.held.is_empty() && !m.waits_until(now)).map(|m| m.id).take(MAX_SENDS).collect();
     let mut said = Vec::new();
     for id in &waiting {
-        let done = SendDone {
-            message: *id,
-            outcome: SendOutcome::Held { lost: false, why: why.to_string() },
-            draft: None,
-            draft_left: String::new(),
-            blind_sent: Vec::new(),
-        };
+        let done = SendDone { message: *id, outcome: SendOutcome::Held { lost: false, why: why.to_string() }, ..SendDone::default() };
         send_done(&mut s.mailbox, account, &done, s.interface_language, &mut said);
     }
     if let Some(first) = said.first() {
@@ -738,6 +777,7 @@ fn send_again(s: &mut Session, v: &Value) -> CmdResult {
     let m = s.mailbox.message_mut(id)?;
     m.held.clear();
     m.sending = false;
+    (m.refused_for_now, m.refused_for_now_tries) = (String::new(), 0);
     if key.is_some() {
         m.sign_with = key;
     }

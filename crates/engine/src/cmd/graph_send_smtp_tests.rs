@@ -119,6 +119,7 @@ fn mail_microsoft_wont_take_over_smtp_is_held_saying_what_to_do_instead() {
         draft: None,
         draft_left: String::new(),
         blind_sent: Vec::new(),
+        ..Default::default()
     }];
     super::graph_mail::apply_graph_mail(&mut s, result).unwrap();
     let held = s.mailbox.message(id).unwrap().held.clone();
@@ -128,4 +129,23 @@ fn mail_microsoft_wont_take_over_smtp_is_held_saying_what_to_do_instead() {
     assert!(super::graph_mail::graph_mail_request(&s, account).unwrap().sends.is_empty());
     s.run("mail.sendAgain", &json!({"id": id})).unwrap();
     assert_eq!(super::graph_mail::graph_mail_request(&s, account).unwrap().sends.len(), 1);
+}
+
+/// #2855: Outlook.com's server refusing a message for now (451) is said on the run, with the
+/// message's subject and the server's words, and on the message; it still waits and goes with the
+/// next run, never held.
+#[test]
+fn mail_outlook_com_refuses_for_now_waits_and_the_run_says_why() {
+    let (mut s, account) = session(Directory::Personal);
+    let id = queue_reply(&mut s, account, false);
+    let why = "the server said: 451 4.7.500 Server busy. Please try again later.";
+    let mut result = GraphMailResult { account, email: "ada@example.org".into(), ..Default::default() };
+    result.sent = vec![SendDone { message: id, outcome: SendOutcome::Waits, refused_for_now: why.into(), ..Default::default() }];
+    let answer = super::graph_mail::apply_graph_mail(&mut s, result).unwrap();
+    let errors: Vec<String> = serde_json::from_value(answer["errors"].clone()).unwrap_or_default();
+    assert!(errors.iter().any(|e| e.contains("Couldn't send 'RE: Rota' yet") && e.contains("451 4.7.500 Server busy")), "{answer}");
+    assert!(errors.iter().all(|e| !e.contains("later..")), "one full stop: {errors:?}");
+    let m = s.mailbox.message(id).unwrap();
+    assert!(m.held.is_empty() && m.refused_for_now == why, "{m:?}");
+    assert_eq!(super::graph_mail::graph_mail_request(&s, account).unwrap().sends.len(), 1, "tried again next run");
 }
