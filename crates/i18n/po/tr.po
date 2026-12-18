@@ -8556,6 +8556,11 @@ msgstr "O zamana kadar iletinin gönderildiği hiç kimse bu görüşmede yanıt
 
 #. interface
 #: crates/ui-egui/src/account_setup/help.rs
+msgid "If that page said the redirect_uri is not valid"
+msgstr ""
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
 #, fuzzy
 msgid "If that page said you need admin approval"
 msgstr "O sayfada yönetici onayı gerektiği yazıyorsa"
@@ -8565,6 +8570,11 @@ msgstr "O sayfada yönetici onayı gerektiği yazıyorsa"
 #, fuzzy
 msgid "If that page says the account is not an administrator, press Cancel here and copy the message for an administrator instead."
 msgstr "O sayfada hesabın yönetici olmadığı yazıyorsa burada İptal'e basın ve bunun yerine yöneticiye gönderilecek iletiyi kopyalayın."
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
+msgid "If that page says the redirect_uri is not valid"
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/account_setup/help.rs
@@ -11355,6 +11365,11 @@ msgstr "Microsoft bu hesap için geçerli bir posta yetkilendirmesi döndürmedi
 #, fuzzy
 msgid "Microsoft didn't allow MailCraft to send this account's mail: it waits in the Outbox"
 msgstr "Microsoft, MailCraft'ın bu hesabın postasını göndermesine izin vermedi: Giden Kutusu'nda bekliyor"
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
+msgid "Microsoft didn't take the address its page sends you back to this computer at (http://localhost) for the application ID this copy of MailCraft signs in with. Nothing is wrong with your account or your password. That application's registration at Microsoft has to list http://localhost as a redirect URI for mobile and desktop applications, and allow personal Microsoft accounts. If you entered an application ID of your own (File › Options), put its registration right; otherwise, tell whoever provides your copy of MailCraft."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/server_sync.rs

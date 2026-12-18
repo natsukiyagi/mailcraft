@@ -61,6 +61,17 @@ const OWN_NO_BROWSER_HELP: &str = tl_later!(
 /// Said while the browser has the sign-in: some systems can't tell the program that no browser
 /// could be started.
 const NO_BROWSER_OPENED: &str = "If no browser opened, check that this computer has a default browser (on Windows: Settings, Apps, Default apps), then press Open the page again.";
+/// Said for a personal Microsoft account, whose page is Microsoft's account service
+/// (`login.live.com`): when it doesn't take the address it is to send the owner back to, it says
+/// "invalid_request: The provided value for the input parameter 'redirect_uri' is not valid" and
+/// never comes back (#2802). The address is the one Microsoft documents for a desktop program
+/// (`http://localhost`, any port), so what is wrong is the application's registration, not the
+/// owner's account: who can put it right is whoever registered the application ID.
+const REDIRECT_WAITING: &str = tl_later!("If that page says the redirect_uri is not valid");
+const REDIRECT_ENDED: &str = tl_later!("If that page said the redirect_uri is not valid");
+const REDIRECT_HELP: &str = tl_later!(
+    "Microsoft didn't take the address its page sends you back to this computer at (http://localhost) for the application ID this copy of MailCraft signs in with. Nothing is wrong with your account or your password. That application's registration at Microsoft has to list http://localhost as a redirect URI for mobile and desktop applications, and allow personal Microsoft accounts. If you entered an application ID of your own (File › Options), put its registration right; otherwise, tell whoever provides your copy of MailCraft."
+);
 const NO_BROWSER_HELP: &str = tl_later!(
     "Signing in happens on Microsoft's page in a web browser, and none could be started on this computer. Check that it has a default browser, then try again."
 );
@@ -87,6 +98,25 @@ impl AccountSetup {
     /// not Google's, nor an own identity provider's (#1844 real-server test).
     fn microsoft(&self) -> bool {
         self.oauth.as_ref().is_some_and(|o| o.provider == OAuthProvider::Microsoft)
+    }
+
+    /// Whether the sign-in is a personal Microsoft account's (Outlook.com), whose page is
+    /// Microsoft's account service rather than an organisation's directory: its settings or its
+    /// address say so, or its mail was found to be Outlook.com's (a domain of its own).
+    fn personal_microsoft(&self) -> bool {
+        self.microsoft() && (self.service == "Outlook.com" || self.oauth.as_ref().is_some_and(|o| o.is_personal(self.email.trim())))
+    }
+
+    /// What to do when Microsoft's page for a personal account won't send the owner back to this
+    /// computer (#2802): `ended` once the sign-in is over.
+    fn redirect_help(&self, ui: &mut Ui, t: &Tokens, ended: bool) {
+        if !self.personal_microsoft() {
+            return;
+        }
+        rule(ui, t);
+        let heading = if ended { tl!(REDIRECT_ENDED) } else { tl!(REDIRECT_WAITING) };
+        ui.label(RichText::new(heading).font(semibold(13.0)).color(t.text));
+        note(ui, tl!(REDIRECT_HELP), t.text);
     }
 
     /// The account the approval page is about: one that exists, or 0 for the one being set up.
@@ -345,6 +375,7 @@ impl AccountSetup {
                         }
                     }
                 });
+                self.redirect_help(ui, &t, false);
             }
             error(ui, &self.error);
         });
@@ -446,6 +477,9 @@ impl AccountSetup {
                 let link = ui.link(tl!("My organisation has to approve MailCraft first: what to do"));
                 app.hit.add("signInApprovalHelp", self.existing, link.rect);
                 approval = link.clicked();
+            }
+            if microsoft && matches!(self.ended, Some(SignInEnd::Declined | SignInEnd::TimedOut)) {
+                self.redirect_help(ui, &t, true);
             }
         });
         let (mut again, mut manual, mut mail_only) = (false, false, false);

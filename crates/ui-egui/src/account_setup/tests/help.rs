@@ -789,3 +789,57 @@ fn an_account_that_exists_gets_the_same_page_when_its_sign_in_is_refused_for_app
     let asked_for: Vec<(bool, bool)> = signed.lock().unwrap().iter().map(|(_, graph, favorites, _)| (*graph, *favorites)).collect();
     assert_eq!((page(&h), asked_for), (None, vec![(false, false), (true, true)]));
 }
+
+/// #2802: Microsoft's account service says "invalid_request: The provided value for the input
+/// parameter 'redirect_uri' is not valid" on its own page, and nothing comes back. For a personal
+/// account (Outlook.com's servers, at a domain of its own here), the page that waits and the page
+/// a sign-in that ended without coming back say what that means: the application's registration,
+/// not the owner's account. A work account's pages say nothing of it.
+#[test]
+fn a_personal_account_is_told_what_a_redirect_uri_refusal_means() {
+    let personal = |host: &dyn Fn(&mut MailApp)| {
+        let mut a = app(false);
+        a.services.microsoft_client_id = APP_ID.into();
+        lookups(&mut a, Some(Ok(vec!["123456789.pamx1.hotmail.com"])));
+        host(&mut a);
+        let mut h = open(a, json!({}));
+        connect(&mut h, "noor@example.org");
+        h.run_steps(4);
+        h
+    };
+    let explained = |h: &Harness<'static, MailApp>| {
+        says(h, "Nothing is wrong with your account or your password")
+            && says(h, "redirect URI for mobile and desktop applications")
+            && says(h, "allow personal Microsoft accounts")
+            && says(h, "tell whoever provides your copy of MailCraft")
+    };
+    // While the browser has it.
+    let h = personal(&|a| {
+        sign_ins_held(a);
+    });
+    assert_eq!((page(&h), h.state().signing_in()), (Some(Page::SignIn), true));
+    assert!(says(&h, "If that page says the redirect_uri is not valid") && explained(&h));
+    // A page that never came back, or came back with a no.
+    for how in [SIGN_IN_TIMED_OUT, SIGN_IN_DECLINED] {
+        let h = personal(&|a| {
+            sign_ins(a, Some(Err(how.into())));
+        });
+        assert_eq!((page(&h), h.state().signing_in()), (Some(Page::SignIn), false), "{how}");
+        assert!(says(&h, "If that page said the redirect_uri is not valid") && explained(&h), "{how}");
+        // Said once, in the page's words: no error beside it, and still the way to try again.
+        assert!(wizard(&h).is_some_and(|w| w.error.is_empty()) && at(&h, "signInTryAgain", 0).is_some(), "{how}");
+    }
+    // A browser that never opened showed no page at all: nothing to say about one.
+    let h = personal(&|a| {
+        sign_ins(a, Some(Err(NO_BROWSER.into())));
+    });
+    assert!(!says(&h, "redirect_uri"), "a page that never opened said nothing");
+    // A work account's page is an organisation's directory, which says its own thing (AADSTS50011).
+    let mut held = None;
+    let h = work_account(|a| held = Some(sign_ins_held(a)));
+    assert!(held.is_some() && h.state().signing_in() && !says(&h, "redirect_uri"));
+    let h = work_account(|a| {
+        sign_ins(a, Some(Err(SIGN_IN_TIMED_OUT.into())));
+    });
+    assert!(!says(&h, "redirect_uri"));
+}

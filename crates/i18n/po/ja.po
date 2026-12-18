@@ -8534,6 +8534,11 @@ msgstr "それまでにメッセージの宛先の誰からもそのスレッド
 
 #. interface
 #: crates/ui-egui/src/account_setup/help.rs
+msgid "If that page said the redirect_uri is not valid"
+msgstr ""
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
 #, fuzzy
 msgid "If that page said you need admin approval"
 msgstr "そのページに管理者の承認が必要と表示された場合"
@@ -8543,6 +8548,11 @@ msgstr "そのページに管理者の承認が必要と表示された場合"
 #, fuzzy
 msgid "If that page says the account is not an administrator, press Cancel here and copy the message for an administrator instead."
 msgstr "そのページにアカウントが管理者ではないと表示された場合は、ここでキャンセルを押し、代わりにメッセージをコピーして管理者に送ってください。"
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
+msgid "If that page says the redirect_uri is not valid"
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/account_setup/help.rs
@@ -11329,6 +11339,11 @@ msgstr "Microsoft からこのアカウントの有効なメール認可が返�
 #, fuzzy
 msgid "Microsoft didn't allow MailCraft to send this account's mail: it waits in the Outbox"
 msgstr "Microsoft は MailCraft にこのアカウントのメールの送信を許可しませんでした: 送信トレイで待機しています"
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
+msgid "Microsoft didn't take the address its page sends you back to this computer at (http://localhost) for the application ID this copy of MailCraft signs in with. Nothing is wrong with your account or your password. That application's registration at Microsoft has to list http://localhost as a redirect URI for mobile and desktop applications, and allow personal Microsoft accounts. If you entered an application ID of your own (File › Options), put its registration right; otherwise, tell whoever provides your copy of MailCraft."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/server_sync.rs

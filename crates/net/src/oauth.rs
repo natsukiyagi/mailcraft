@@ -2423,6 +2423,8 @@ mod one_page_tests;
 #[cfg(test)]
 mod permission_tests;
 #[cfg(test)]
+mod personal_redirect_tests;
+#[cfg(test)]
 mod revoke_tests;
 #[cfg(test)]
 mod scheme_tests;

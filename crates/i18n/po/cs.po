@@ -8571,6 +8571,11 @@ msgstr "Pokud do té doby nikdo z adresátů v konverzaci neodpoví, zobrazí se
 
 #. interface
 #: crates/ui-egui/src/account_setup/help.rs
+msgid "If that page said the redirect_uri is not valid"
+msgstr ""
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
 #, fuzzy
 msgid "If that page said you need admin approval"
 msgstr "Pokud ta stránka hlásila, že potřebujete schválení správce"
@@ -8580,6 +8585,11 @@ msgstr "Pokud ta stránka hlásila, že potřebujete schválení správce"
 #, fuzzy
 msgid "If that page says the account is not an administrator, press Cancel here and copy the message for an administrator instead."
 msgstr "Pokud ta stránka hlásí, že účet není správce, stiskněte zde Zrušit a místo toho zkopírujte zprávu pro správce."
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
+msgid "If that page says the redirect_uri is not valid"
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/account_setup/help.rs
@@ -11374,6 +11384,11 @@ msgstr "Microsoft nevrátil platné oprávnění k poště pro tento účet"
 #, fuzzy
 msgid "Microsoft didn't allow MailCraft to send this account's mail: it waits in the Outbox"
 msgstr "Microsoft nedovolil MailCraftu odeslat poštu tohoto účtu: čeká v Poště k odeslání"
+
+#. interface
+#: crates/ui-egui/src/account_setup/help.rs
+msgid "Microsoft didn't take the address its page sends you back to this computer at (http://localhost) for the application ID this copy of MailCraft signs in with. Nothing is wrong with your account or your password. That application's registration at Microsoft has to list http://localhost as a redirect URI for mobile and desktop applications, and allow personal Microsoft accounts. If you entered an application ID of your own (File › Options), put its registration right; otherwise, tell whoever provides your copy of MailCraft."
+msgstr ""
 
 #. interface
 #: crates/ui-egui/src/server_sync.rs
