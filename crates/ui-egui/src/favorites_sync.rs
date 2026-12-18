@@ -115,14 +115,17 @@ impl MailApp {
             self.favorites_refused(account, &by);
         }
         match remote::apply_favorites(&mut self.session, download) {
-            // Counts, never a name: what the log may hold.
+            // Counts, never a name: what the log may hold. Whether the list here is another one
+            // now says whether the server's list moved since the last read (#2186: a report shows
+            // whether a change made in Outlook ever reached the item it is read from).
             Ok(answer) => log::info!(
-                "favorites, account {account}: {:?}; {} folders listed here, {} of the server's are not folders here, {} entries were no folders, {} named none",
+                "favorites, account {account}: {:?}; {} folders listed here, {} of the server's are not folders here, {} entries were no folders, {} named none; {}",
                 download.outcome,
                 answer["favorites"].as_array().map_or(0, Vec::len),
                 answer["absent"].as_u64().unwrap_or(0),
                 download.skipped,
-                download.unresolved
+                download.unresolved,
+                if answer["changed"].as_bool() == Some(true) { "the list here changed" } else { "the list here is as it was" }
             ),
             // (For another account than the mailbox has now: nobody's.)
             Err(_) => log::debug!("favorites, account {account}: the answer was not taken in"),

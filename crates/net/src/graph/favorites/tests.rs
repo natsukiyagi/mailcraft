@@ -136,6 +136,39 @@ fn a_renamed_inbox_is_still_the_inbox() {
     assert_eq!(download.folders.len(), 7);
 }
 
+/// #2186: what Outlook changed in its list since the last read comes with the next one, added,
+/// removed and moved alike. Each read asks the server afresh, with nothing in its request that
+/// would let a cache in between answer with what it had before.
+#[test]
+fn a_list_changed_in_outlook_comes_whole_with_the_next_read() {
+    let (server, folders) = mailbox();
+    let before = read(&server).0.unwrap();
+    assert_eq!(names(&before).len(), 7);
+    {
+        let mut state = server.state();
+        // Receipts is taken off Favorites, Apollo is put on, and the Inbox moves to the end.
+        let receipts = State::configuration_id(&folders[5]);
+        state.favorites.as_mut().unwrap().retain(|favorite| favorite.folder_id != receipts);
+        state.add_favorite(&folders[3], 7);
+        let inbox = State::configuration_id(&folders[0]);
+        state.favorites.as_mut().unwrap().iter_mut().find(|favorite| favorite.folder_id == inbox).unwrap().index = Some(40);
+        state.requests.clear();
+    }
+    let after = read(&server).0.unwrap();
+    assert_eq!(
+        names(&after),
+        ["Sent Items", "Inbox/Projects", "Inbox/Projects/Apollo", "Inbox/Projects/Apollo/Launch", "Team Lumen", "Receipts/Travel", "Inbox"]
+    );
+    let state = server.state();
+    let first = &state.requests[0];
+    assert_eq!(first.target, "/beta/me/mailFolders/root/userConfigurations/Aggregated.OwaUserConfiguration");
+    for asked in &state.requests {
+        for conditional in ["if-none-match", "if-modified-since", "if-match"] {
+            assert_eq!(asked.header(conditional), "", "{} {}", asked.method, asked.target);
+        }
+    }
+}
+
 #[test]
 fn entries_that_are_not_folders_are_skipped_and_one_folder_is_one_favourite() {
     let server = StandIn::start().unwrap();
